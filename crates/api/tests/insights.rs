@@ -240,3 +240,52 @@ async fn spending_rejects_invalid_ranges() {
         );
     }
 }
+
+#[tokio::test]
+async fn deleting_a_category_also_removes_its_budget() {
+    let app = test_app().await;
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_food",
+        Some(json!({ "monthlyLimit": 100 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(&app, Method::DELETE, "/api/categories/cat_food", None).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "a category with only a budget should be deletable: {body:?}"
+    );
+
+    let (_, budgets) = call(&app, Method::GET, "/api/budgets", None).await;
+    assert!(budgets.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn budgets_are_listed_in_a_stable_order() {
+    let app = test_app().await;
+    for id in ["cat_transport", "cat_food", "cat_salary"] {
+        call(
+            &app,
+            Method::PUT,
+            &format!("/api/budgets/{id}"),
+            Some(json!({ "monthlyLimit": 10 })),
+        )
+        .await;
+    }
+    fn names(v: &serde_json::Value) -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["categoryName"].as_str().unwrap().to_string())
+            .collect()
+    }
+    let (_, budgets) = call(&app, Method::GET, "/api/budgets", None).await;
+    assert_eq!(
+        names(&budgets),
+        ["Food & Dining", "Salary", "Transportation"]
+    );
+}

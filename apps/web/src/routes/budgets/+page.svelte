@@ -9,8 +9,11 @@
 	let error = $state<string | null>(null);
 	let saving = $state<string | null>(null);
 
-	/** Input values keyed by category id, so partial edits survive a reload. */
-	let drafts = $state<Record<string, string>>({});
+	/**
+	 * Input values keyed by category id. `<input type="number">` coerces `bind:value`
+	 * to a number (and to `null` when cleared), so drafts must be numeric.
+	 */
+	let drafts = $state<Record<string, number | null>>({});
 
 	const budgetByCategory = $derived(
 		new Map(budgets.map((b) => [b.categoryId, b.monthlyLimit]))
@@ -26,7 +29,7 @@
 			categories = cats;
 			budgets = list;
 			drafts = Object.fromEntries(
-				cats.map((c) => [c.id, String(budgetByCategoryValue(list, c.id) ?? '')])
+				cats.map((c) => [c.id, budgetByCategoryValue(list, c.id) ?? null])
 			);
 		} catch (e) {
 			error = message(e);
@@ -44,12 +47,11 @@
 	});
 
 	async function save(categoryId: string) {
-		const raw = (drafts[categoryId] ?? '').trim();
-		if (raw === '') {
+		const value = drafts[categoryId];
+		if (value === null || value === undefined) {
 			await clear(categoryId);
 			return;
 		}
-		const value = Number(raw);
 		if (!Number.isFinite(value) || value < 0) {
 			error = 'Budgets must be non-negative numbers.';
 			return;

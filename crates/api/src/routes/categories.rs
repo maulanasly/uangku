@@ -124,6 +124,20 @@ async fn remove(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
+    // Report this explicitly: the raw foreign-key error is opaque, and the fix
+    // (move or delete the spending first) is worth spelling out.
+    let in_use: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM transactions WHERE user_id = ? AND category = ? LIMIT 1")
+            .bind(&user.id)
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if in_use.is_some() {
+        return Err(AppError::Conflict(
+            "category is used by transactions; move or delete them first".into(),
+        ));
+    }
+
     let result = sqlx::query("DELETE FROM categories WHERE user_id = ? AND id = ?")
         .bind(&user.id)
         .bind(&id)

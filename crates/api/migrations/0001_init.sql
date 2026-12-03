@@ -70,7 +70,9 @@ CREATE TABLE budgets (
     monthly_limit REAL NOT NULL,
     PRIMARY KEY (user_id, id),
     UNIQUE (user_id, category_id),
+    -- A budget is configuration, not history: deleting the category removes it.
     FOREIGN KEY (user_id, category_id) REFERENCES categories (user_id, id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE shopping_lists (
