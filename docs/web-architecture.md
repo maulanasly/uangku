@@ -100,7 +100,23 @@ The SQLite file should live outside the application source tree, for example:
 /var/lib/uangku/uangku.sqlite
 ```
 
-### 4.4 OCR service
+### 4.4 Accounts and sessions
+
+The application is multi-user.
+
+- Each account owns its own categories, transactions, items, budgets, and lists. Every table carries
+  a `user_id` and its primary key is `(user_id, id)`, so Flutter-compatible ids such as `cat_food`
+  can repeat per account and new accounts are seeded with the same defaults.
+- Passwords are Argon2id hashes. Sessions are opaque 256-bit tokens in an `HttpOnly`, `SameSite=Lax`,
+  `Secure` cookie; only a SHA-256 digest of the token is stored. Sessions expire after 30 days.
+- Every `/api/*` route except `auth/*` requires a session and is scoped to `user_id` at the query
+  level, never by trusting a client-supplied id.
+- `SameSite=Lax`, JSON-only request bodies, and an explicit CORS origin are the CSRF baseline.
+  A per-session CSRF token is required before the cookie is accepted from other origins.
+- Registration is open. Before a public launch, add email verification, rate limiting, and a
+  password reset flow (AGENTS: WEB-064, WEB-065).
+
+### 4.5 OCR service
 
 Receipt images are uploaded to the Rust API. The API selects the configured
 provider and stores only the result needed by the review flow unless the user

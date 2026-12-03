@@ -53,6 +53,23 @@ describe('createApi', () => {
 		expect(error).toMatchObject({ status: 409, code: 'conflict', message: 'in use' });
 	});
 
+	it('uses cookies for auth endpoints and sends credentials', async () => {
+		const fetchFn = mockFetch(200, { id: 'u1', email: 'user@example.com' });
+		const api = createApi(fetchFn as unknown as typeof fetch);
+
+		await api.login('user@example.com', 'correct horse battery');
+		const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/auth/login');
+		expect(init.method).toBe('POST');
+		expect(init.credentials).toBe('include');
+		expect(init.body).toBe(
+			JSON.stringify({ email: 'user@example.com', password: 'correct horse battery' })
+		);
+
+		await api.logout();
+		expect((fetchFn.mock.calls[1] as unknown as [string])[0]).toBe('/api/auth/logout');
+	});
+
 	it('upserts budgets by category and reads spending for a range', async () => {
 		const fetchFn = mockFetch(200, { id: 'b1', categoryId: 'cat_food', monthlyLimit: 10 });
 		const api = createApi(fetchFn as unknown as typeof fetch);

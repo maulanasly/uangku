@@ -1,5 +1,10 @@
 export type TransactionType = 'expense' | 'income';
 
+export interface User {
+	id: string;
+	email: string;
+}
+
 export interface Category {
 	id: string;
 	name: string;

@@ -7,6 +7,7 @@ use serde_json::json;
 
 #[derive(Debug)]
 pub enum AppError {
+    Unauthorized(String),
     NotFound(&'static str),
     Validation(String),
     Conflict(String),
@@ -38,6 +39,7 @@ impl From<sqlx::Error> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, code, message) = match self {
+            Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
             Self::NotFound(what) => (
                 StatusCode::NOT_FOUND,
                 "not_found",

@@ -16,6 +16,7 @@ Configuration (environment variables):
 | `UANGKU_DATABASE_URL` | `sqlite://./data/uangku.sqlite` | SQLite file; created and migrated on start |
 | `UANGKU_BIND` | `127.0.0.1:8080` | Listen address |
 | `UANGKU_CORS_ORIGIN` | `http://localhost:5173` | Allowed browser origin (not needed behind the dev proxy / Caddy) |
+| `UANGKU_SECURE_COOKIES` | unset | Set to `0` to omit `Secure` from the session cookie (plain-HTTP local testing only) |
 | `RUST_LOG` | `uangku_api=info,tower_http=info` | Log filter |
 
 SQLite runs in WAL mode with foreign keys on and a 5 s busy timeout.
@@ -32,6 +33,10 @@ cargo test        # integration tests use an in-memory database
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| POST | `/api/auth/register` | `{email, password}`; seeds the three default categories for the new account; sets the session cookie |
+| POST | `/api/auth/login` | Same body; `401` with an identical message for unknown email and wrong password |
+| POST | `/api/auth/logout` | Deletes the session and clears the cookie |
+| GET | `/api/auth/me` | Current user |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
 | GET, POST | `/api/categories` | |
 | PATCH, DELETE | `/api/categories/{id}` | Delete returns `409` while transactions or budgets reference it |
@@ -41,6 +46,23 @@ cargo test        # integration tests use an in-memory database
 | GET | `/api/budgets` | Category name included |
 | PUT, DELETE | `/api/budgets/{category_id}` | Idempotent upsert; one budget per category |
 | GET | `/api/analytics/spending?from=YYYY-MM-DD&to=YYYY-MM-DD` | Inclusive `to`; daily buckets for ≤60 days, monthly otherwise; zero-filled gaps; expense rows only; `previousTotal` for the preceding equal-length window |
+
+## Authentication
+
+Every `/api/*` endpoint except `auth/*` requires a session and only ever sees the caller's rows.
+
+- Passwords are hashed with Argon2id; the plaintext is never stored or logged.
+- Sessions are opaque 256-bit tokens sent in an `HttpOnly; SameSite=Lax; Secure` cookie named
+  `uangku_session`, valid for 30 days. Only a SHA-256 digest of the token is stored, so a database
+  leak does not expose live sessions.
+- API clients may send `Authorization: Bearer <token>` instead of the cookie.
+- `SameSite=Lax` plus JSON-only bodies and an explicit CORS origin mitigate CSRF; a dedicated CSRF
+  token is not implemented yet.
+- The API stores `email` case-insensitively unique; emails are normalised to lowercase.
+
+**Breaking change:** user scoping changed every table's primary key to `(user_id, id)` in the
+initial migration. Delete any local `crates/api/data/uangku.sqlite` created before this change
+(nothing has been deployed, so no data migration is provided).
 
 JSON uses camelCase. Dates are RFC 3339 and normalized to UTC milliseconds.
 Errors look like `{"error": {"code": "validation" | "not_found" | "conflict" | "internal", "message": "…"}}`.

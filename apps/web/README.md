@@ -34,6 +34,9 @@ npm run build   # static SPA into build/ (adapter-static, fallback index.html)
 - Production: serve `build/` from Caddy/Nginx with an SPA fallback to `index.html`
   and reverse-proxy `/api` to the Rust process, so the browser stays same-origin.
 - `formatMoney` mirrors the Flutter compact formatter; its tests mirror `test/money_format_test.dart`.
+- Auth: `/login` and `/register` are public; every other route waits for `/api/auth/me` and
+  redirects to `/login?next=…` when there is no session. Sign out lives in `/settings`.
+  The SPA never stores the session token; it relies on the API's `HttpOnly` cookie.
 - Pages: `/dashboard` (month navigation, budgets, pacing), `/transactions` (+ add/edit),
   `/analytics` (range presets, trend, category breakdown), `/budgets`, `/categories`, `/settings`.
 - The currency symbol is a browser-local preference (`localStorage`, key `uangku.currency`),

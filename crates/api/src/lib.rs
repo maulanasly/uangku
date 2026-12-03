@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -26,7 +27,9 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
                 Method::DELETE,
                 Method::OPTIONS,
             ])
-            .allow_headers([header::CONTENT_TYPE]),
+            .allow_headers([header::CONTENT_TYPE])
+            // Session cookies are cross-origin in development (Vite on :5173).
+            .allow_credentials(true),
         Err(_) => CorsLayer::new(),
     };
 

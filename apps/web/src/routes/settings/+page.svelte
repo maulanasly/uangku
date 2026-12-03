@@ -1,11 +1,35 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { auth } from '#lib/auth.svelte.js';
 	import { currency, supportedSymbols } from '#lib/currency.svelte.js';
 	import { formatMoney } from '#lib/format.js';
+
+	let signingOut = $state(false);
+
+	async function signOut() {
+		signingOut = true;
+		try {
+			await auth.logout();
+			await goto('/login', { replace: true });
+		} finally {
+			signingOut = false;
+		}
+	}
 </script>
 
 <div class="page-header">
 	<h1>Settings</h1>
 </div>
+
+<section class="card">
+	<h2>Account</h2>
+	{#if auth.user}
+		<p class="email">{auth.user.email}</p>
+	{/if}
+	<button class="danger" onclick={signOut} disabled={signingOut}>
+		{signingOut ? 'Signing out…' : 'Sign out'}
+	</button>
+</section>
 
 <section class="card">
 	<h2>Currency</h2>
@@ -44,6 +68,11 @@
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
 		color: var(--muted);
+	}
+
+	.email {
+		margin: 0 0 0.75rem;
+		font-weight: 600;
 	}
 
 	.symbols {

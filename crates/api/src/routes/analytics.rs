@@ -9,6 +9,7 @@ use sqlx::{AssertSqlSafe, FromRow};
 
 use crate::{
     AppState,
+    auth::AuthUser,
     error::{AppError, AppResult},
 };
 
@@ -80,11 +81,17 @@ fn normalize_range(params: &SpendingQuery) -> AppResult<(DateTime<Utc>, DateTime
     Ok((start, end))
 }
 
-async fn expense_total(state: &AppState, from: DateTime<Utc>, to: DateTime<Utc>) -> AppResult<f64> {
+async fn expense_total(
+    state: &AppState,
+    user_id: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> AppResult<f64> {
     let sum: Option<f64> = sqlx::query_scalar(
         "SELECT SUM(amount) FROM transactions \
-         WHERE type = 'expense' AND date >= ? AND date <= ?",
+         WHERE user_id = ? AND type = 'expense' AND date >= ? AND date <= ?",
     )
+    .bind(user_id)
     .bind(format(from))
     .bind(format(to))
     .fetch_one(&state.pool)
@@ -94,6 +101,7 @@ async fn expense_total(state: &AppState, from: DateTime<Utc>, to: DateTime<Utc>)
 
 async fn spending(
     State(state): State<AppState>,
+    user: AuthUser,
     Query(params): Query<SpendingQuery>,
 ) -> AppResult<Json<Spending>> {
     let (from, to) = normalize_range(&params)?;
@@ -113,9 +121,10 @@ async fn spending(
     // `expression` is one of two string literals chosen above, never user input.
     let rows = sqlx::query_as::<_, Bucket>(AssertSqlSafe(format!(
         "SELECT {expression} AS bucket_key, SUM(amount) AS amount FROM transactions \
-         WHERE type = 'expense' AND date >= ? AND date <= ? \
+         WHERE user_id = ? AND type = 'expense' AND date >= ? AND date <= ? \
          GROUP BY bucket_key ORDER BY bucket_key"
     )))
+    .bind(&user.id)
     .bind(format(from))
     .bind(format(to))
     .fetch_all(&state.pool)
@@ -123,10 +132,12 @@ async fn spending(
 
     let categories = sqlx::query_as::<_, CategorySpending>(
         "SELECT t.category, COALESCE(c.name, t.category) AS name, SUM(t.amount) AS amount \
-         FROM transactions t LEFT JOIN categories c ON c.id = t.category \
-         WHERE t.type = 'expense' AND t.date >= ? AND t.date <= ? \
+         FROM transactions t \
+         LEFT JOIN categories c ON c.user_id = t.user_id AND c.id = t.category \
+         WHERE t.user_id = ? AND t.type = 'expense' AND t.date >= ? AND t.date <= ? \
          GROUP BY t.category ORDER BY amount DESC",
     )
+    .bind(&user.id)
     .bind(format(from))
     .bind(format(to))
     .fetch_all(&state.pool)
@@ -172,7 +183,7 @@ async fn spending(
         from: from.date_naive().format("%Y-%m-%d").to_string(),
         to: params.to.trim().to_string(),
         total,
-        previous_total: expense_total(&state, previous_from, previous_to).await?,
+        previous_total: expense_total(&state, &user.id, previous_from, previous_to).await?,
         is_daily,
         points,
         categories,

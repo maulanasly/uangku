@@ -4,7 +4,8 @@ import type {
 	Spending,
 	Transaction,
 	TransactionInput,
-	TransactionQuery
+	TransactionQuery,
+	User
 } from './types.js';
 
 export class ApiError extends Error {
@@ -34,6 +35,7 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 	async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
 		const response = await fetchFn(`${base}${path}`, {
 			method,
+			credentials: 'include',
 			headers: body === undefined ? undefined : { 'content-type': 'application/json' },
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
@@ -54,6 +56,13 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 	}
 
 	return {
+		me: () => request<User>('GET', '/api/auth/me'),
+		register: (email: string, password: string) =>
+			request<User>('POST', '/api/auth/register', { email, password }),
+		login: (email: string, password: string) =>
+			request<User>('POST', '/api/auth/login', { email, password }),
+		logout: () => request<void>('POST', '/api/auth/logout'),
+
 		listCategories: () => request<Category[]>('GET', '/api/categories'),
 		createCategory: (input: { name: string; icon: string }) =>
 			request<Category>('POST', '/api/categories', input),

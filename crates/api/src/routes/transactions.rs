@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    auth::AuthUser,
     error::{AppError, AppResult},
 };
 
@@ -186,11 +187,13 @@ fn validate(mut v: Valid) -> AppResult<Valid> {
     Ok(v)
 }
 
-async fn ensure_category(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {
-    let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM categories WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
+async fn ensure_category(conn: &mut SqliteConnection, user_id: &str, id: &str) -> AppResult<()> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM categories WHERE user_id = ? AND id = ?")
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
     if found.is_none() {
         return Err(AppError::validation(format!("unknown category '{id}'")));
     }
@@ -199,15 +202,17 @@ async fn ensure_category(conn: &mut SqliteConnection, id: &str) -> AppResult<()>
 
 async fn insert_items(
     conn: &mut SqliteConnection,
+    user_id: &str,
     transaction_id: &str,
     items: &[ItemInput],
 ) -> AppResult<()> {
     for (position, item) in items.iter().enumerate() {
         sqlx::query(
             "INSERT INTO transaction_items \
-             (id, transaction_id, name, quantity, unit_price, weight, total, position) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             (user_id, id, transaction_id, name, quantity, unit_price, weight, total, position) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(user_id)
         .bind(Uuid::new_v4().to_string())
         .bind(transaction_id)
         .bind(&item.name)
@@ -227,6 +232,7 @@ const ROW_COLUMNS: &str =
 
 async fn load_items(
     pool: &SqlitePool,
+    user_id: &str,
     ids: &[String],
 ) -> AppResult<HashMap<String, Vec<TransactionItem>>> {
     let mut grouped: HashMap<String, Vec<TransactionItem>> = HashMap::new();
@@ -235,8 +241,10 @@ async fn load_items(
     }
     let mut qb = QueryBuilder::<Sqlite>::new(
         "SELECT id, transaction_id, name, quantity, unit_price, weight, total, position \
-         FROM transaction_items WHERE transaction_id IN (",
+         FROM transaction_items WHERE user_id = ",
     );
+    qb.push_bind(user_id.to_string());
+    qb.push(" AND transaction_id IN (");
     let mut separated = qb.separated(", ");
     for id in ids {
         separated.push_bind(id.clone());
@@ -270,16 +278,17 @@ fn assemble(row: TransactionRow, items: Vec<TransactionItem>) -> Transaction {
     }
 }
 
-async fn fetch(pool: &SqlitePool, id: &str) -> AppResult<Transaction> {
+async fn fetch(pool: &SqlitePool, user_id: &str, id: &str) -> AppResult<Transaction> {
     let row = sqlx::query_as::<_, TransactionRow>(
         "SELECT id, date, amount, category, merchant, note, receipt_image_path, \
-         type AS kind FROM transactions WHERE id = ?",
+         type AS kind FROM transactions WHERE user_id = ? AND id = ?",
     )
+    .bind(user_id)
     .bind(id)
     .fetch_optional(pool)
     .await?
     .ok_or(AppError::NotFound("transaction"))?;
-    let mut items = load_items(pool, std::slice::from_ref(&row.id)).await?;
+    let mut items = load_items(pool, user_id, std::slice::from_ref(&row.id)).await?;
     let items = items.remove(&row.id).unwrap_or_default();
     Ok(assemble(row, items))
 }
@@ -293,11 +302,13 @@ fn escape_like(value: &str) -> String {
 
 async fn list(
     State(state): State<AppState>,
+    user: AuthUser,
     Query(params): Query<ListQuery>,
 ) -> AppResult<Json<Vec<Transaction>>> {
     let mut qb = QueryBuilder::<Sqlite>::new(format!(
-        "SELECT {ROW_COLUMNS} FROM transactions WHERE 1 = 1"
+        "SELECT {ROW_COLUMNS} FROM transactions WHERE user_id = "
     ));
+    qb.push_bind(user.id.clone());
 
     if let Some(search) = params
         .search
@@ -351,7 +362,7 @@ async fn list(
         .fetch_all(&state.pool)
         .await?;
     let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-    let mut items = load_items(&state.pool, &ids).await?;
+    let mut items = load_items(&state.pool, &user.id, &ids).await?;
 
     Ok(Json(
         rows.into_iter()
@@ -365,13 +376,15 @@ async fn list(
 
 async fn show(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<Transaction>> {
-    Ok(Json(fetch(&state.pool, &id).await?))
+    Ok(Json(fetch(&state.pool, &user.id, &id).await?))
 }
 
 async fn create(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(body): Json<TransactionInput>,
 ) -> AppResult<(StatusCode, Json<Transaction>)> {
     let id = match body.id.as_deref().map(str::trim) {
@@ -391,12 +404,13 @@ async fn create(
     })?;
 
     let mut tx = state.pool.begin().await?;
-    ensure_category(&mut tx, &valid.category).await?;
+    ensure_category(&mut tx, &user.id, &valid.category).await?;
     sqlx::query(
         "INSERT INTO transactions \
-         (id, date, amount, category, merchant, note, receipt_image_path, type) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+         (user_id, id, date, amount, category, merchant, note, receipt_image_path, type) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&user.id)
     .bind(&id)
     .bind(&valid.date)
     .bind(valid.amount)
@@ -407,18 +421,22 @@ async fn create(
     .bind(&valid.kind)
     .execute(&mut *tx)
     .await?;
-    insert_items(&mut tx, &id, &valid.items).await?;
+    insert_items(&mut tx, &user.id, &id, &valid.items).await?;
     tx.commit().await?;
 
-    Ok((StatusCode::CREATED, Json(fetch(&state.pool, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch(&state.pool, &user.id, &id).await?),
+    ))
 }
 
 async fn update(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<TransactionPatch>,
 ) -> AppResult<Json<Transaction>> {
-    let current = fetch(&state.pool, &id).await?;
+    let current = fetch(&state.pool, &user.id, &id).await?;
 
     let replace_items = body.items.is_some();
     let items = body.items.unwrap_or_default();
@@ -440,10 +458,10 @@ async fn update(
     })?;
 
     let mut tx = state.pool.begin().await?;
-    ensure_category(&mut tx, &valid.category).await?;
+    ensure_category(&mut tx, &user.id, &valid.category).await?;
     sqlx::query(
         "UPDATE transactions SET date = ?, amount = ?, category = ?, merchant = ?, \
-         note = ?, receipt_image_path = ?, type = ? WHERE id = ?",
+         note = ?, receipt_image_path = ?, type = ? WHERE user_id = ? AND id = ?",
     )
     .bind(&valid.date)
     .bind(valid.amount)
@@ -452,23 +470,30 @@ async fn update(
     .bind(&valid.note)
     .bind(&valid.receipt_image_path)
     .bind(&valid.kind)
+    .bind(&user.id)
     .bind(&id)
     .execute(&mut *tx)
     .await?;
     if replace_items {
-        sqlx::query("DELETE FROM transaction_items WHERE transaction_id = ?")
+        sqlx::query("DELETE FROM transaction_items WHERE user_id = ? AND transaction_id = ?")
+            .bind(&user.id)
             .bind(&id)
             .execute(&mut *tx)
             .await?;
-        insert_items(&mut tx, &id, &valid.items).await?;
+        insert_items(&mut tx, &user.id, &id, &valid.items).await?;
     }
     tx.commit().await?;
 
-    Ok(Json(fetch(&state.pool, &id).await?))
+    Ok(Json(fetch(&state.pool, &user.id, &id).await?))
 }
 
-async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<StatusCode> {
-    let result = sqlx::query("DELETE FROM transactions WHERE id = ?")
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    let result = sqlx::query("DELETE FROM transactions WHERE user_id = ? AND id = ?")
+        .bind(&user.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;

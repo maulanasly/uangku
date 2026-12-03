@@ -1,4 +1,5 @@
 mod analytics;
+mod auth;
 mod budgets;
 mod categories;
 mod health;
@@ -15,6 +16,7 @@ pub fn router() -> Router<AppState> {
         .nest(
             "/api",
             Router::new()
+                .merge(auth::router())
                 .merge(categories::router())
                 .merge(transactions::router())
                 .merge(budgets::router())

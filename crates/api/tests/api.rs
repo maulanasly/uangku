@@ -1,41 +1,4 @@
-use axum::{
-    Router,
-    body::Body,
-    http::{Method, Request, StatusCode, header},
-};
-use http_body_util::BodyExt;
-use serde_json::{Value, json};
-use tower::ServiceExt;
-use uangku_api::{AppState, db};
-
-async fn test_app() -> Router {
-    let pool = db::connect("sqlite::memory:", 1).await.expect("db");
-    uangku_api::app(AppState { pool }, "http://localhost:5173")
-}
-
-async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let mut builder = Request::builder().method(method).uri(uri);
-    let body = match body {
-        Some(value) => {
-            builder = builder.header(header::CONTENT_TYPE, "application/json");
-            Body::from(value.to_string())
-        }
-        None => Body::empty(),
-    };
-    let response = app
-        .clone()
-        .oneshot(builder.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let json = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, json)
-}
+mod common;
 
 fn sample(merchant: &str, date: &str, amount: f64) -> Value {
     json!({
@@ -50,6 +13,10 @@ fn sample(merchant: &str, date: &str, amount: f64) -> Value {
         ],
     })
 }
+
+use axum::http::{Method, StatusCode};
+use common::{call, test_app};
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn health_and_ready() {
@@ -252,8 +219,8 @@ async fn update_replaces_items_only_when_provided() {
 
 #[tokio::test]
 async fn delete_cascades_to_items() {
-    let pool = db::connect("sqlite::memory:", 1).await.unwrap();
-    let app2 = uangku_api::app(AppState { pool: pool.clone() }, "http://localhost:5173");
+    let app2 = test_app().await;
+    let pool = app2.pool.clone();
 
     let (_, tx) = call(
         &app2,
