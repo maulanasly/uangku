@@ -1,6 +1,25 @@
+use std::path::PathBuf;
+
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
-use uangku_api::{AppState, config::Config, db};
+use uangku_api::{AppState, backup, config::Config, db};
+
+const HELP: &str = "\
+uangku-api — Uangku web API
+
+Usage:
+  uangku-api                          Start the server
+  uangku-api --backup <dir> [keep]    Write a consistent SQLite snapshot and exit
+                                      (default keep: 7, newest kept)
+  uangku-api --help
+  uangku-api --version
+
+Environment:
+  UANGKU_DATABASE_URL   sqlite://./data/uangku.sqlite
+  UANGKU_BIND           127.0.0.1:8080
+  UANGKU_CORS_ORIGIN    http://localhost:5173
+  UANGKU_SECURE_COOKIES set to 0 to omit Secure from the session cookie (plain HTTP)
+  RUST_LOG              uangku_api=info,tower_http=info";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -12,14 +31,45 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env();
+
+    let mut args = std::env::args().skip(1);
+    if let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{HELP}");
+                return Ok(());
+            }
+            "--version" | "-V" => {
+                println!("uangku-api {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--backup" => {
+                let dir = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--backup requires a destination directory"))?;
+                let keep = match args.next() {
+                    Some(value) => value.parse::<usize>()?,
+                    None => 7,
+                };
+                let path = backup::create(&config.database_url, &PathBuf::from(dir), keep).await?;
+                println!("{}", path.display());
+                return Ok(());
+            }
+            other => anyhow::bail!("unknown argument '{other}'; see --help"),
+        }
+    }
+
     let pool = db::connect(&config.database_url, 5).await?;
-    let app = uangku_api::app(AppState { pool }, &config.cors_origin);
+    let app = uangku_api::app(AppState::new(pool), &config.cors_origin);
 
     let listener = TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "uangku-api listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

@@ -85,10 +85,14 @@ A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
   (every table is keyed by `user_id`).
 - **Dashboard** — monthly totals, budget progress, daily allowance, and category bars.
 - **Transactions** — item-based add/edit, search, filter, sort, and delete.
-- **Budgets** — one monthly limit per category, editable inline.
+- **Budgets** — a monthly limit per category, versioned by month so past months keep their
+  history; dashboard progress counts only budgeted categories.
 - **Analytics** — range presets, spending trend, previous-period comparison, category breakdown.
 - **Settings** — account sign-out and currency symbol.
 
+Login and registration are rate limited (10 attempts / 5 minutes per client), and
+`uangku-api --backup <dir> <keep>` writes retention-managed SQLite snapshots; see
+[`deploy/`](deploy/README.md).
 It can be deployed as a single binary: `cargo build --features embed-web` embeds the SPA into the
 API (see [ADR-0004](docs/adr/0004-embed-spa-in-api-binary.md)).
 Architecture, timeline, backlog, and ADRs are in [`docs/`](docs/README.md). It does not share code

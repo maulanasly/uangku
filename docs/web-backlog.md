@@ -20,6 +20,10 @@ Iteration 4: monthly-budget fixes (a category with only a budget is deletable, b
 stable order, numeric inputs in the budgets editor), and optional single-binary deployment with
 `--features embed-web` (ADR-0004).
 
+Iteration 5: month-versioned budgets with history (ADR-0005), progress measured only
+against budgeted categories, login/registration rate limiting (`429` + `Retry-After`), and
+`--backup` with retention plus systemd/Caddy deployment files and a restore runbook.
+
 Not done: WEB-005 (OpenAPI contract), theme preference, item price history (044),
 everything from WEB-030 onward (CSV migration), and the remaining operations items (060–065: deployment,
 backups, monitoring, rate limiting, email verification, password reset). Accounts exist, but public
@@ -94,10 +98,10 @@ of parity fixtures yet (WEB-033).
 | ID | Priority | Story | Acceptance criteria |
 |---|---|---|---|
 | WEB-060 | P0 | VPS deployment | Single binary with `embed-web` behind TLS (or Caddy), systemd unit, environment config |
-| WEB-061 | P0 | SQLite backups | Automated backup runs and restore is documented |
+| WEB-061 | P0 | SQLite backups | Done for the API side: `--backup` + timer + restore runbook; still needs off-host copies by the operator |
 | WEB-062 | P0 | Secret handling | No provider secret appears in browser assets or logs |
 | WEB-063 | P0 | Resource test | App remains stable within 2 GB RAM and 2 CPU cores |
-| WEB-064 | P1 | Rate limiting | Authentication and OCR endpoints are protected |
+| WEB-064 | P1 | Rate limiting | Auth endpoints done (10/5 min per client); receipt/OCR endpoints pending |
 | WEB-065 | P1 | Monitoring | Logs, health checks, disk usage, and backup failures are observable |
 
 ## Later backlog

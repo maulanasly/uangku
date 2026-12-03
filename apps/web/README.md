@@ -39,6 +39,8 @@ npm run build   # static SPA into build/ (adapter-static, fallback index.html)
 - Auth: `/login` and `/register` are public; every other route waits for `/api/auth/me` and
   redirects to `/login?next=…` when there is no session. Sign out lives in `/settings`.
   The SPA never stores the session token; it relies on the API's `HttpOnly` cookie.
+- Budgets are month-specific: `/budgets` edits the month it shows (changes apply from that
+  month onward), and the dashboard reads the version in force for the selected month.
 - Pages: `/dashboard` (month navigation, budgets, pacing), `/transactions` (+ add/edit),
   `/analytics` (range presets, trend, category breakdown), `/budgets`, `/categories`, `/settings`.
 - The currency symbol is a browser-local preference (`localStorage`, key `uangku.currency`),

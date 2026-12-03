@@ -1,0 +1,121 @@
+# Deploying Uangku on a small VPS
+
+Target: 2 GB RAM / 2 CPU cores, Debian/Ubuntu, systemd, SQLite.
+
+## 1. Build the single binary
+
+```bash
+# On a build machine (needs Node 22 + Rust):
+(cd apps/web && npm ci && npm run build)
+(cd crates/api && cargo build --release --features embed-web)
+
+scp crates/api/target/release/uangku-api root@server:/opt/uangku/uangku-api
+```
+
+The binary embeds the SPA; no Node, Caddy, or asset directory is needed at runtime
+(ADR-0004). If you prefer to serve the SPA separately, build without the feature and
+use [`Caddyfile.example`](Caddyfile.example).
+
+## 2. Create the service user and state directory
+
+```bash
+useradd --system --create-home --home-dir /var/lib/uangku --shell /usr/sbin/nologin uangku
+install -d -o uangku -g uangku -m 0750 /var/lib/uangku /var/lib/uangku/backups
+install -m 0755 uangku-api /opt/uangku/uangku-api
+```
+
+## 3. Install the units
+
+```bash
+cp deploy/uangku.service deploy/uangku-backup.service deploy/uangku-backup.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now uangku.service
+systemctl enable --now uangku-backup.timer
+```
+
+Check:
+
+```bash
+systemctl status uangku
+journalctl -u uangku -n 50
+curl -fsS localhost:8080/health   # {"status":"ok"}
+curl -fsS localhost:8080/ready    # database reachable
+```
+
+`UANGKU_BIND=127.0.0.1:8080` keeps the API off the public interface. Put Caddy in front
+for TLS:
+
+```bash
+apt install caddy
+# /etc/caddy/Caddyfile
+uangku.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+systemctl reload caddy
+```
+
+Set `UANGKU_CORS_ORIGIN` only if the SPA is served from a different origin; same-origin
+deployments do not need it. Never set `UANGKU_SECURE_COOKIES=0` in production.
+
+## 4. Backups
+
+`uangku-api --backup <dir> [keep]` writes a consistent snapshot with `VACUUM INTO`
+(safe while the service runs) and prunes to the newest `keep` files. The timer runs it
+daily at 03:15 with a randomized delay and `Persistent=true` (runs after downtime).
+
+```bash
+systemctl start uangku-backup.service
+ls -lh /var/lib/uangku/backups/
+```
+
+Manual backup outside systemd:
+
+```bash
+sudo -u uangku UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
+  /opt/uangku/uangku-api --backup /var/lib/uangku/backups 14
+```
+
+Copy backups off the host (object storage or `rsync`) — a snapshot on the same disk does
+not survive disk loss.
+
+## 5. Restore drill (run before launch and after major changes)
+
+```bash
+systemctl stop uangku
+cp /var/lib/uangku/uangku.sqlite /var/lib/uangku/uangku.sqlite.broken
+cp /var/lib/uangku/backups/uangku-<timestamp>.sqlite /var/lib/uangku/uangku.sqlite
+chown uangku:uangku /var/lib/uangku/uangku.sqlite
+rm -f /var/lib/uangku/uangku.sqlite-wal /var/lib/uangku/uangku.sqlite-shm
+systemctl start uangku
+curl -fsS localhost:8080/ready
+```
+
+Then sign in and confirm a recent transaction is present. Record the date and result.
+
+## 6. Upgrades
+
+```bash
+install -m 0755 uangku-api.new /opt/uangku/uangku-api
+sudo -u uangku UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
+  /opt/uangku/uangku-api --backup /var/lib/uangku/backups 14   # snapshot first
+systemctl restart uangku
+```
+
+Migrations run automatically at startup and need a pre-migration snapshot, which the
+step above provides.
+
+## 7. Monitoring
+
+- `GET /health` — process is up (use for external uptime checks).
+- `GET /ready` — database reachable (use for local systemd/alerting checks).
+- `journalctl -u uangku` — structured logs via `tracing`; set `RUST_LOG` to tune.
+- Disk: watch `/var/lib/uangku` (database, WAL, and snapshots live there) and the
+  backup directory; a full disk stops writes.
+- Backup freshness: alert when the newest file in `/var/lib/uangku/backups` is older
+  than 48 hours.
+
+## Known gaps before public exposure
+
+Rate limiting covers registration and login only. Email verification, password reset,
+and a CSRF token are not implemented; do not open registration to the public internet
+until those land (tracked in `docs/web-backlog.md`, WEB-064/065).

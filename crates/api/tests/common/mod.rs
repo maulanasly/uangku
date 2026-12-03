@@ -25,6 +25,7 @@ pub struct Sent {
     pub status: StatusCode,
     pub body: Value,
     pub cookie: Option<String>,
+    pub headers: axum::http::HeaderMap,
 }
 
 pub async fn send(
@@ -34,7 +35,23 @@ pub async fn send(
     body: Option<Value>,
     bearer: Option<&str>,
 ) -> Sent {
+    send_with_ip(app, method, uri, body, bearer, None).await
+}
+
+/// Like [`send`], optionally reporting a client address (via `X-Forwarded-For`)
+/// so rate limiting can be exercised per client.
+pub async fn send_with_ip(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    bearer: Option<&str>,
+    client_ip: Option<&str>,
+) -> Sent {
     let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(ip) = client_ip {
+        builder = builder.header("x-forwarded-for", ip);
+    }
     if let Some(token) = bearer {
         builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
     }
@@ -51,6 +68,7 @@ pub async fn send(
         .await
         .unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let cookie = response
         .headers()
         .get(header::SET_COOKIE)
@@ -68,13 +86,14 @@ pub async fn send(
         status,
         body,
         cookie,
+        headers,
     }
 }
 
 /// A router over a fresh in-memory database, with no session yet.
 pub async fn anonymous_app() -> (Router, SqlitePool) {
     let pool = db::connect("sqlite::memory:", 1).await.unwrap();
-    let app = uangku_api::app(AppState { pool: pool.clone() }, ORIGIN);
+    let app = uangku_api::app(AppState::new(pool.clone()), ORIGIN);
     (app, pool)
 }
 
@@ -109,12 +128,7 @@ pub async fn test_app() -> Authed {
 
 /// A second account on the same database, for isolation tests.
 pub async fn sibling(client: &Authed, email: &str) -> Authed {
-    let app = uangku_api::app(
-        AppState {
-            pool: client.pool.clone(),
-        },
-        ORIGIN,
-    );
+    let app = uangku_api::app(AppState::new(client.pool.clone()), ORIGIN);
     let token = register_token(&app, email, PASSWORD).await;
     Authed {
         app,

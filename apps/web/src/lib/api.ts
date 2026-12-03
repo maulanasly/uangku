@@ -82,11 +82,22 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		deleteTransaction: (id: string) =>
 			request<void>('DELETE', `/api/transactions/${encodeURIComponent(id)}`),
 
-		listBudgets: () => request<Budget[]>('GET', '/api/budgets'),
-		setBudget: (categoryId: string, monthlyLimit: number) =>
-			request<Budget>('PUT', `/api/budgets/${encodeURIComponent(categoryId)}`, { monthlyLimit }),
-		deleteBudget: (categoryId: string) =>
-			request<void>('DELETE', `/api/budgets/${encodeURIComponent(categoryId)}`),
+		listBudgets: (month: string) =>
+			request<Budget[]>(
+				'GET',
+				`/api/budgets${buildQuery({ month })}`
+			),
+		setBudget: (categoryId: string, monthlyLimit: number, month: string) =>
+			request<Budget>(
+				'PUT',
+				`/api/budgets/${encodeURIComponent(categoryId)}${buildQuery({ month })}`,
+				{ monthlyLimit }
+			),
+		deleteBudget: (categoryId: string, month: string) =>
+			request<void>(
+				'DELETE',
+				`/api/budgets/${encodeURIComponent(categoryId)}${buildQuery({ month })}`
+			),
 
 		spending: (from: string, to: string) =>
 			request<Spending>('GET', `/api/analytics/spending${buildQuery({ from, to })}`)

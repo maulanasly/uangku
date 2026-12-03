@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
-	import { currency, supportedSymbols } from '#lib/currency.svelte.js';
+	import { budgetProgress } from '#lib/budget.js';
+	import { currency } from '#lib/currency.svelte.js';
 	import BudgetBar from '#lib/components/BudgetBar.svelte';
 	import {
 		dailyAllowance,
 		isCurrentMonth,
+		monthKey,
 		monthLabel,
 		monthRange,
 		shiftMonth
@@ -20,11 +22,13 @@
 	let error = $state<string | null>(null);
 
 	const range = $derived(monthRange(month));
-	const totalBudget = $derived(budgets.reduce((sum, b) => sum + b.monthlyLimit, 0));
+	const key = $derived(monthKey(month));
 	const totalSpent = $derived(spending?.total ?? 0);
-	const remaining = $derived(totalBudget - totalSpent);
-	const ratio = $derived(totalBudget > 0 ? totalSpent / totalBudget : 0);
-	const allowance = $derived(isCurrentMonth(month) ? dailyAllowance(remaining) : null);
+	// Progress counts only categories that have a budget for this month.
+	const progress = $derived(budgetProgress(spending?.categories ?? [], budgets));
+	const allowance = $derived(
+		isCurrentMonth(month) ? dailyAllowance(progress.remaining) : null
+	);
 	const spendingByCategory = $derived(
 		new Map((spending?.categories ?? []).map((c) => [c.category, c.amount]))
 	);
@@ -37,7 +41,7 @@
 		error = null;
 		try {
 			const [budgetList, result] = await Promise.all([
-				api.listBudgets(),
+				api.listBudgets(key),
 				api.spending(range.from, range.to)
 			]);
 			if (current !== requestId) return;
@@ -51,6 +55,7 @@
 	}
 
 	$effect(() => {
+		void key;
 		void range.from;
 		void range.to;
 		load();
@@ -88,37 +93,47 @@
 			<h2>Spent</h2>
 			<p class="kpi">{formatMoney(totalSpent, currency.symbol)}</p>
 			<p class="muted">
-				{totalBudget > 0
-					? `of ${formatMoney(totalBudget, currency.symbol)} budgeted`
+				{progress.totalBudget > 0
+					? `of ${formatMoney(progress.totalBudget, currency.symbol)} budgeted`
 					: 'No budgets set yet'}
 			</p>
 		</section>
 		<section class="card">
 			<h2>Remaining</h2>
-			<p class="kpi" class:over={remaining < 0}>{formatMoney(remaining, currency.symbol)}</p>
+			<p class="kpi" class:over={progress.remaining < 0}>
+				{formatMoney(progress.remaining, currency.symbol)}
+			</p>
 			<p class="muted">
-				{#if allowance !== null && totalBudget > 0}
+				{#if allowance !== null && progress.totalBudget > 0}
 					≈ {formatMoney(allowance, currency.symbol)} per day for the rest of the month
+				{:else if progress.unbudgetedSpent > 0}
+					{formatMoney(progress.unbudgetedSpent, currency.symbol)} spent outside budgets
 				{:else}
-					{totalSpent > 0 ? 'Across all categories' : 'Nothing spent this month'}
+					{totalSpent > 0 ? 'All spending is budgeted' : 'Nothing spent this month'}
 				{/if}
 			</p>
 		</section>
 	</div>
 
-	{#if totalBudget > 0}
+	{#if progress.totalBudget > 0}
 		<div class="card overall">
 			<div class="line">
 				<strong>Budget progress</strong>
-				<span class:over={totalSpent > totalBudget}>{Math.round(ratio * 100)}%</span>
+				<span class:over={progress.remaining < 0}>{Math.round(progress.ratio * 100)}%</span>
 			</div>
 			<div class="track">
 				<div
 					class="fill"
-					class:full-fill={totalSpent > totalBudget}
-					style:width={`${Math.min(ratio, 1) * 100}%`}
+					class:full-fill={progress.remaining < 0}
+					style:width={`${Math.min(progress.ratio, 1) * 100}%`}
 				></div>
 			</div>
+			{#if progress.unbudgetedSpent > 0}
+				<p class="muted unbudgeted">
+					{formatMoney(progress.budgetedSpent, currency.symbol)} of {formatMoney(totalSpent, currency.symbol)}
+					spent is covered by budgets ({formatMoney(progress.unbudgetedSpent, currency.symbol)} is not).
+				</p>
+			{/if}
 		</div>
 	{/if}
 
@@ -243,5 +258,10 @@
 	.breakdown li {
 		display: flex;
 		justify-content: space-between;
+	}
+
+	.unbudgeted {
+		margin: 0;
+		font-size: 0.8rem;
 	}
 </style>

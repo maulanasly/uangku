@@ -141,7 +141,9 @@ Important invariants:
 - Transaction item writes are atomic with their parent transaction.
 - Transaction items are deleted when a transaction is deleted.
 - Shopping-list items are deleted when a list is deleted.
-- A budget is unique per category.
+- A budget is a versioned monthly limit: one row per category per effective month, and
+  the limit for a month is the newest row at or before it (ADR-0005). Tombstones
+  (`monthly_limit IS NULL`) stop a budget from a month onward without rewriting history.
 - Imported transactions are validated before insertion.
 - Money values are stored as numeric values with a documented precision policy.
 
@@ -162,6 +164,16 @@ GET                   /api/analytics
 The exact route format and response envelope should be finalized in an
 OpenAPI document before frontend implementation reaches feature-complete
 status.
+
+## 6.1 Abuse protection
+
+- Registration and login share a per-client limit of 10 attempts per 5 minutes,
+  returned as `429` with `Retry-After`. The limiter is in-process (single API
+  instance), keyed by `X-Forwarded-For` when behind a proxy, otherwise the peer address.
+- Limits live in `crates/api/src/rate_limit.rs`; the same limiter is intended for the
+  receipt upload endpoint.
+- A reverse proxy in front of the API should also enforce a coarse request rate and a
+  body-size limit, so the Rust process is not the only line of defence.
 
 ## 7. Deployment
 
@@ -203,9 +215,13 @@ Operational requirements:
 - Application logs with rotation
 - Health endpoint: `GET /health`
 - Readiness endpoint that verifies database access
-- Nightly backup
-- Backup restore test before launch
+- Nightly backup (`uangku-api --backup <dir> <keep>`, consistent `VACUUM INTO` snapshot
+  with retention), copied off the host
+- Backup restore test before launch and after major changes
 - Migration rollback procedure documented
+
+`deploy/` contains a systemd unit, a backup service and timer, an optional Caddyfile, and
+a deployment/restore runbook.
 
 ## 8. Security baseline
 

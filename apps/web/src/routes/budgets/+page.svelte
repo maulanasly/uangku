@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
+	import { isCurrentMonth, monthKey, monthLabel, shiftMonth } from '#lib/dates.js';
 	import type { Budget, Category } from '#lib/types.js';
 
+	const now = new Date();
+	let month = $state(new Date(now.getFullYear(), now.getMonth(), 1));
 	let categories = $state<Category[]>([]);
 	let budgets = $state<Budget[]>([]);
 	let loading = $state(true);
@@ -15,9 +18,8 @@
 	 */
 	let drafts = $state<Record<string, number | null>>({});
 
-	const budgetByCategory = $derived(
-		new Map(budgets.map((b) => [b.categoryId, b.monthlyLimit]))
-	);
+	const key = $derived(monthKey(month));
+	const budgetByCategory = $derived(new Map(budgets.map((b) => [b.categoryId, b.monthlyLimit])));
 
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -25,11 +27,11 @@
 		loading = true;
 		error = null;
 		try {
-			const [cats, list] = await Promise.all([api.listCategories(), api.listBudgets()]);
+			const [cats, list] = await Promise.all([api.listCategories(), api.listBudgets(key)]);
 			categories = cats;
 			budgets = list;
 			drafts = Object.fromEntries(
-				cats.map((c) => [c.id, budgetByCategoryValue(list, c.id) ?? null])
+				cats.map((c) => [c.id, list.find((b) => b.categoryId === c.id)?.monthlyLimit ?? null])
 			);
 		} catch (e) {
 			error = message(e);
@@ -38,11 +40,8 @@
 		}
 	}
 
-	function budgetByCategoryValue(list: Budget[], categoryId: string): number | undefined {
-		return list.find((b) => b.categoryId === categoryId)?.monthlyLimit;
-	}
-
 	$effect(() => {
+		void key;
 		load();
 	});
 
@@ -59,7 +58,7 @@
 		saving = categoryId;
 		error = null;
 		try {
-			await api.setBudget(categoryId, value);
+			await api.setBudget(categoryId, value, key);
 			await load();
 		} catch (e) {
 			error = message(e);
@@ -72,7 +71,7 @@
 		saving = categoryId;
 		error = null;
 		try {
-			if (budgetByCategory.has(categoryId)) await api.deleteBudget(categoryId);
+			if (budgetByCategory.has(categoryId)) await api.deleteBudget(categoryId, key);
 			await load();
 		} catch (e) {
 			error = message(e);
@@ -87,7 +86,26 @@
 	<a href="/categories">Manage categories</a>
 </div>
 
-<p class="muted">Monthly spending limit per category. Leave a field empty to remove its budget.</p>
+<div class="card month">
+	<button onclick={() => (month = shiftMonth(month, -1))} aria-label="Previous month">‹</button>
+	<div class="label">
+		<strong>{monthLabel(month)}</strong>
+		{#if !isCurrentMonth(month)}
+			<button
+				class="link"
+				onclick={() => (month = new Date(now.getFullYear(), now.getMonth(), 1))}
+			>
+				Back to today
+			</button>
+		{/if}
+	</div>
+	<button onclick={() => (month = shiftMonth(month, 1))} aria-label="Next month">›</button>
+</div>
+
+<p class="muted">
+	Monthly spending limit per category. A change applies from {monthLabel(month)} onward and leaves
+	earlier months untouched. Leave a field empty to stop the budget from this month on.
+</p>
 
 {#if error}
 	<p class="error" role="alert">{error} <button onclick={load}>Retry</button></p>
@@ -125,6 +143,32 @@
 {/if}
 
 <style>
+	.month {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.month button {
+		font-size: 1.25rem;
+		padding: 0.25rem 0.75rem;
+	}
+
+	.label {
+		display: flex;
+		align-items: center;
+	}
+
+	.link {
+		border: none;
+		background: none;
+		color: var(--primary-dark);
+		padding: 0 0 0 0.5rem;
+		font-size: 0.85rem;
+	}
+
 	.list {
 		list-style: none;
 		padding: 0;

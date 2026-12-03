@@ -1,0 +1,33 @@
+[Unit]
+Description=Uangku web app (API + embedded SPA)
+Documentation=https://github.com/maulanasly/uangku/blob/master/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=uangku
+Group=uangku
+WorkingDirectory=/opt/uangku
+Environment=UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite
+Environment=UANGKU_BIND=127.0.0.1:8080
+Environment=RUST_LOG=uangku_api=info,tower_http=warn
+ExecStart=/opt/uangku/uangku-api
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the process only needs its state directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/uangku
+StateDirectory=uangku
+StateDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target
