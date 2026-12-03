@@ -15,6 +15,7 @@ on a small VPS.
 - [ADR-0002: SQLite on a small VPS](adr/0002-sqlite-on-small-vps.md)
 - [ADR-0003: Server-side OCR and secrets](adr/0003-server-side-ocr-and-secrets.md)
 - [ADR-0004: Embed the SPA in the API binary](adr/0004-embed-spa-in-api-binary.md)
+- [ADR-0005: Version monthly budgets by effective month](adr/0005-versioned-monthly-budgets.md)
 
 ## Document status
 

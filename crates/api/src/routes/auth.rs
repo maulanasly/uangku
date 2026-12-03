@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -16,6 +16,7 @@ use crate::{
         hash_password, normalize_email, token_from_parts, verify_password,
     },
     error::{AppError, AppResult},
+    rate_limit::ClientKey,
 };
 
 #[derive(Debug, Serialize)]
@@ -30,6 +31,13 @@ pub struct User {
 pub struct Credentials {
     pub email: String,
     pub password: String,
+}
+
+fn limit_auth(state: &AppState, client: &ClientKey) -> AppResult<()> {
+    state
+        .auth_limit
+        .check(&client.0)
+        .map_err(AppError::TooManyRequests)
 }
 
 pub fn router() -> Router<AppState> {
@@ -49,8 +57,10 @@ fn with_cookie(mut response: Response, cookie: String) -> Response {
 
 async fn register(
     State(state): State<AppState>,
+    client: ClientKey,
     Json(body): Json<Credentials>,
 ) -> AppResult<Response> {
+    limit_auth(&state, &client)?;
     let email = normalize_email(&body.email)?;
     check_password(&body.password)?;
     let password_hash = hash_password(&body.password)?;
@@ -87,8 +97,10 @@ async fn register(
 
 async fn login(
     State(state): State<AppState>,
+    client: ClientKey,
     Json(body): Json<Credentials>,
 ) -> AppResult<Response> {
+    limit_auth(&state, &client)?;
     let email = normalize_email(&body.email)?;
 
     let row: Option<(String, String)> =
@@ -115,7 +127,10 @@ async fn login(
     ))
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+async fn logout(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> AppResult<Response> {
     let parts = {
         let mut request = axum::http::Request::new(());
         *request.headers_mut() = headers;

@@ -1,7 +1,9 @@
 pub mod auth;
+pub mod backup;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod rate_limit;
 pub mod routes;
 
 #[cfg(feature = "embed-web")]
@@ -17,6 +19,20 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
+    /// Credential endpoints: 10 attempts per 5 minutes per client.
+    pub auth_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
+}
+
+impl AppState {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            auth_limit: std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
+                10,
+                std::time::Duration::from_secs(5 * 60),
+            )),
+        }
+    }
 }
 
 pub fn app(state: AppState, cors_origin: &str) -> Router {

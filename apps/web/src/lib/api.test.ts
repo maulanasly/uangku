@@ -74,14 +74,17 @@ describe('createApi', () => {
 		const fetchFn = mockFetch(200, { id: 'b1', categoryId: 'cat_food', monthlyLimit: 10 });
 		const api = createApi(fetchFn as unknown as typeof fetch);
 
-		await api.setBudget('cat_food', 10);
+		await api.setBudget('cat_food', 10, '2026-12');
 		const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toBe('/api/budgets/cat_food');
+		expect(url).toBe('/api/budgets/cat_food?month=2026-12');
 		expect(init.method).toBe('PUT');
 		expect(init.body).toBe(JSON.stringify({ monthlyLimit: 10 }));
 
+		await api.listBudgets('2026-12');
+		expect((fetchFn.mock.calls[1] as unknown as [string])[0]).toBe('/api/budgets?month=2026-12');
+
 		await api.spending('2026-12-01', '2026-12-31');
-		expect((fetchFn.mock.calls[1] as unknown as [string])[0]).toBe(
+		expect((fetchFn.mock.calls[2] as unknown as [string])[0]).toBe(
 			'/api/analytics/spending?from=2026-12-01&to=2026-12-31'
 		);
 	});

@@ -30,7 +30,7 @@ async fn budget_upsert_is_idempotent_per_category() {
     let (status, created) = call(
         &app,
         Method::PUT,
-        "/api/budgets/cat_food",
+        "/api/budgets/cat_food?month=2026-12",
         Some(json!({ "monthlyLimit": 250 })),
     )
     .await;
@@ -42,7 +42,7 @@ async fn budget_upsert_is_idempotent_per_category() {
     let (status, updated) = call(
         &app,
         Method::PUT,
-        "/api/budgets/cat_food",
+        "/api/budgets/cat_food?month=2026-12",
         Some(json!({ "monthlyLimit": 300 })),
     )
     .await;
@@ -50,12 +50,24 @@ async fn budget_upsert_is_idempotent_per_category() {
     assert_eq!(updated["monthlyLimit"], 300.0);
     assert_eq!(updated["id"], created["id"], "upsert keeps the same row");
 
-    let (_, list) = call(&app, Method::GET, "/api/budgets", None).await;
+    let (_, list) = call(&app, Method::GET, "/api/budgets?month=2026-12", None).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
 
-    let (status, _) = call(&app, Method::DELETE, "/api/budgets/cat_food", None).await;
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        "/api/budgets/cat_food?month=2026-12",
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = call(&app, Method::DELETE, "/api/budgets/cat_food", None).await;
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        "/api/budgets/cat_food?month=2026-12",
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -66,7 +78,7 @@ async fn budget_rejects_unknown_category_and_bad_limit() {
     let (status, body) = call(
         &app,
         Method::PUT,
-        "/api/budgets/nope",
+        "/api/budgets/nope?month=2026-12",
         Some(json!({ "monthlyLimit": 10 })),
     )
     .await;
@@ -76,7 +88,7 @@ async fn budget_rejects_unknown_category_and_bad_limit() {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/api/budgets/cat_food",
+        "/api/budgets/cat_food?month=2026-12",
         Some(json!({ "monthlyLimit": 0 })),
     )
     .await;
@@ -86,7 +98,7 @@ async fn budget_rejects_unknown_category_and_bad_limit() {
         let (status, _) = call(
             &app,
             Method::PUT,
-            "/api/budgets/cat_food",
+            "/api/budgets/cat_food?month=2026-12",
             Some(json!({ "monthlyLimit": bad })),
         )
         .await;
@@ -96,7 +108,7 @@ async fn budget_rejects_unknown_category_and_bad_limit() {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/api/budgets/cat_food",
+        "/api/budgets/cat_food?month=2026-12",
         Some(json!({ "limit": 5 })),
     )
     .await;
@@ -247,7 +259,7 @@ async fn deleting_a_category_also_removes_its_budget() {
     let (status, _) = call(
         &app,
         Method::PUT,
-        "/api/budgets/cat_food",
+        "/api/budgets/cat_food?month=2026-12",
         Some(json!({ "monthlyLimit": 100 })),
     )
     .await;
@@ -260,7 +272,7 @@ async fn deleting_a_category_also_removes_its_budget() {
         "a category with only a budget should be deletable: {body:?}"
     );
 
-    let (_, budgets) = call(&app, Method::GET, "/api/budgets", None).await;
+    let (_, budgets) = call(&app, Method::GET, "/api/budgets?month=2026-12", None).await;
     assert!(budgets.as_array().unwrap().is_empty());
 }
 
@@ -271,7 +283,7 @@ async fn budgets_are_listed_in_a_stable_order() {
         call(
             &app,
             Method::PUT,
-            &format!("/api/budgets/{id}"),
+            &format!("/api/budgets/{id}?month=2026-12"),
             Some(json!({ "monthlyLimit": 10 })),
         )
         .await;
@@ -283,9 +295,99 @@ async fn budgets_are_listed_in_a_stable_order() {
             .map(|b| b["categoryName"].as_str().unwrap().to_string())
             .collect()
     }
-    let (_, budgets) = call(&app, Method::GET, "/api/budgets", None).await;
+    let (_, budgets) = call(&app, Method::GET, "/api/budgets?month=2026-12", None).await;
     assert_eq!(
         names(&budgets),
         ["Food & Dining", "Salary", "Transportation"]
     );
+}
+
+#[tokio::test]
+async fn budget_versions_preserve_past_months() {
+    let app = test_app().await;
+
+    for (month, limit) in [("2026-10", 100.0), ("2026-12", 150.0)] {
+        let uri = format!("/api/budgets/cat_food?month={month}");
+        let (status, _) = call(
+            &app,
+            Method::PUT,
+            &uri,
+            Some(json!({ "monthlyLimit": limit })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{month}");
+    }
+
+    async fn limit_in(app: &Authed, month: &str) -> Option<f64> {
+        let (status, list) = call(
+            app,
+            Method::GET,
+            &format!("/api/budgets?month={month}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["categoryId"] == "cat_food")
+            .map(|b| b["monthlyLimit"].as_f64().unwrap())
+    }
+
+    assert_eq!(
+        limit_in(&app, "2026-09").await,
+        None,
+        "before the first version"
+    );
+    assert_eq!(limit_in(&app, "2026-10").await, Some(100.0));
+    assert_eq!(
+        limit_in(&app, "2026-11").await,
+        Some(100.0),
+        "carries forward"
+    );
+    assert_eq!(limit_in(&app, "2026-12").await, Some(150.0));
+    assert_eq!(
+        limit_in(&app, "2027-06").await,
+        Some(150.0),
+        "latest version"
+    );
+
+    // Removing from January onward must not rewrite December.
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        "/api/budgets/cat_food?month=2027-01",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(limit_in(&app, "2027-01").await, None);
+    assert_eq!(limit_in(&app, "2026-12").await, Some(150.0));
+    assert_eq!(limit_in(&app, "2026-10").await, Some(100.0));
+
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        "/api/budgets/cat_food?month=2027-01",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "already removed");
+}
+
+#[tokio::test]
+async fn budget_month_is_validated() {
+    let app = test_app().await;
+    for month in [
+        "2026-13",
+        "2026-00",
+        "26-12",
+        "2026-1",
+        "december",
+        "2026-12-01",
+    ] {
+        let uri = format!("/api/budgets?month={month}");
+        let (status, body) = call(&app, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{month}: {body}");
+    }
 }

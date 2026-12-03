@@ -34,6 +34,30 @@ process serves both the app and `/api` (ADR-0004). Fingerprinted assets are cach
 `/api/*` paths stay JSON 404. Without the feature, the API only serves JSON (use Vite's
 proxy in development).
 
+## Budget history
+
+Budgets are versioned by `effective_month` (ADR-0005). Reading a month returns the newest
+version at or before it, so changing a limit never rewrites past months. Deleting writes a
+`monthly_limit = NULL` tombstone for that month.
+
+## Rate limiting
+
+`/api/auth/register` and `/api/auth/login` allow 10 attempts per 5 minutes per client and
+answer `429` with `Retry-After`. Clients are identified by `X-Forwarded-For` (when behind a
+proxy) or the peer address. The limiter is in-process, which is fine for a single API
+instance; a second instance needs a shared store.
+
+## Backups
+
+```sh
+# consistent snapshot via VACUUM INTO, keeps the newest N (default 7)
+UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
+  uangku-api --backup /var/lib/uangku/backups 14
+```
+
+Safe while the API is running. `deploy/` has the systemd service/timer and a restore
+runbook.
+
 ## Checks
 
 ```sh
@@ -57,8 +81,8 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |
 | POST | `/api/transactions` | Parent and `items` are written atomically |
 | GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
-| GET | `/api/budgets` | Category name included |
-| PUT, DELETE | `/api/budgets/{category_id}` | Idempotent upsert; one budget per category |
+| GET | `/api/budgets?month=YYYY-MM` | Version in force for that month (default: current UTC month), with category name |
+| PUT, DELETE | `/api/budgets/{category_id}?month=YYYY-MM` | Versioned write: the limit applies from that month onward; `DELETE` writes a tombstone so later months have no budget and earlier months are unchanged |
 | GET | `/api/analytics/spending?from=YYYY-MM-DD&to=YYYY-MM-DD` | Inclusive `to`; daily buckets for ≤60 days, monthly otherwise; zero-filled gaps; expense rows only; `previousTotal` for the preceding equal-length window |
 
 ## Authentication

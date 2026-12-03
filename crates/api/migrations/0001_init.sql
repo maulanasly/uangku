@@ -63,17 +63,24 @@ CREATE TABLE transaction_items (
 
 CREATE INDEX idx_transaction_items_transaction ON transaction_items (user_id, transaction_id);
 
+-- Budgets are versioned by `effective_month` ('YYYY-MM'). The limit for a month is
+-- the newest row at or before it, so editing a limit changes this month onward and
+-- leaves past months comparable. `monthly_limit IS NULL` is a tombstone: the budget
+-- stops applying from that month on, while earlier months keep their history.
 CREATE TABLE budgets (
-    user_id       TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    id            TEXT NOT NULL,
-    category_id   TEXT NOT NULL,
-    monthly_limit REAL NOT NULL,
+    user_id         TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    id              TEXT NOT NULL,
+    category_id     TEXT NOT NULL,
+    effective_month TEXT NOT NULL,
+    monthly_limit   REAL,
     PRIMARY KEY (user_id, id),
-    UNIQUE (user_id, category_id),
-    -- A budget is configuration, not history: deleting the category removes it.
+    UNIQUE (user_id, category_id, effective_month),
+    -- Budgets are configuration: deleting the category removes its history.
     FOREIGN KEY (user_id, category_id) REFERENCES categories (user_id, id)
         ON DELETE CASCADE
 );
+
+CREATE INDEX idx_budgets_lookup ON budgets (user_id, category_id, effective_month);
 
 CREATE TABLE shopping_lists (
     user_id   TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,

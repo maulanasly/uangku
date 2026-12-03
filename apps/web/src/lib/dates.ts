@@ -24,6 +24,11 @@ export function shiftMonth(month: Date, delta: number): Date {
 	return new Date(month.getFullYear(), month.getMonth() + delta, 1);
 }
 
+/** `YYYY-MM` for the budgets API. */
+export function monthKey(month: Date): string {
+	return `${month.getFullYear()}-${pad(month.getMonth() + 1)}`;
+}
+
 export function monthLabel(month: Date): string {
 	return month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }

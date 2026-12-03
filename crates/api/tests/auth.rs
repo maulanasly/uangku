@@ -4,7 +4,7 @@ use axum::http::{Method, StatusCode, header};
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::{EMAIL, PASSWORD, anonymous_app, call, send, sibling, test_app};
+use common::{EMAIL, PASSWORD, anonymous_app, call, send, send_with_ip, sibling, test_app};
 
 async fn login(app: &axum::Router, email: &str, password: &str) -> common::Sent {
     send(
@@ -343,4 +343,62 @@ async fn users_cannot_read_or_change_each_others_data() {
             .any(|c| c["id"] == "cat_food"),
         "alice keeps her seeded category"
     );
+}
+
+#[tokio::test]
+async fn repeated_login_attempts_are_rate_limited() {
+    let (app, _) = anonymous_app().await;
+    let body = || Some(json!({ "email": EMAIL, "password": "wrong password" }));
+
+    for attempt in 1..=10 {
+        let sent = send(&app, Method::POST, "/api/auth/login", body(), None).await;
+        assert_eq!(sent.status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
+    }
+
+    let blocked = send(&app, Method::POST, "/api/auth/login", body(), None).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.body["error"]["code"], "rate_limited");
+    let retry_after = blocked
+        .headers
+        .get(header::RETRY_AFTER)
+        .expect("Retry-After header");
+    let seconds: u64 = retry_after.to_str().unwrap().parse().unwrap();
+    assert!((1..=300).contains(&seconds));
+
+    // A different client is unaffected.
+    let other = send_with_ip(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        body(),
+        None,
+        Some("203.0.113.9"),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::UNAUTHORIZED, "separate bucket");
+}
+
+#[tokio::test]
+async fn rate_limiting_also_covers_registration() {
+    let (app, _) = anonymous_app().await;
+    for attempt in 1..=10 {
+        let sent = send(
+            &app,
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": format!("user{attempt}@example.com"), "password": PASSWORD })),
+            None,
+        )
+        .await;
+        assert_eq!(sent.status, StatusCode::CREATED, "attempt {attempt}");
+    }
+    let blocked = send(
+        &app,
+        Method::POST,
+        "/api/auth/register",
+        Some(json!({ "email": "late@example.com", "password": PASSWORD })),
+        None,
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
 }
