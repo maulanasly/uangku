@@ -38,7 +38,7 @@ pub fn router() -> Router<AppState> {
 
 const SELECT: &str = "SELECT b.id, b.category_id, c.name AS category_name, b.monthly_limit \
      FROM budgets b JOIN categories c ON c.user_id = b.user_id AND c.id = b.category_id \
-     WHERE b.user_id = ?";
+     WHERE b.user_id = ? ORDER BY c.name";
 
 async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Budget>>> {
     let rows = sqlx::query_as::<_, Budget>(SELECT)

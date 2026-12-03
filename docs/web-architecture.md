@@ -165,7 +165,23 @@ status.
 
 ## 7. Deployment
 
-Recommended single-VPS deployment:
+Two supported shapes, both single-VPS:
+
+**A. Embedded (recommended)** — one self-contained binary (see ADR-0004):
+
+```text
+Rust process (--features embed-web)
+  ├── embedded SPA assets
+  ├── /api
+  └── /var/lib/uangku/uangku.sqlite
+```
+
+```bash
+(cd apps/web && npm ci && npm run build)
+(cd crates/api && cargo build --release --features embed-web)
+```
+
+**B. Caddy + reverse proxy** — when assets should be updated or cached independently:
 
 ```text
 Caddy
@@ -175,6 +191,10 @@ Caddy
 Rust process
   └── /var/lib/uangku/uangku.sqlite
 ```
+
+Shape A removes the web-server config and Node at runtime but couples the asset
+release to the API build; shape B keeps them independent at the cost of another
+process to operate.
 
 Operational requirements:
 

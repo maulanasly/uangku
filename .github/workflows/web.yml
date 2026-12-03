@@ -73,3 +73,35 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  embedded:
+    # Verifies the single-binary mode: the SPA build is embedded into the API at
+    # compile time, so this job needs the web build and a Rust toolchain.
+    name: Embedded binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/api
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Build web assets
+        working-directory: apps/web
+        run: npm ci && npm run build
+
+      - name: Test API with embedded assets
+        working-directory: crates/api
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --features embed-web -- -D warnings
+          cargo test --features embed-web

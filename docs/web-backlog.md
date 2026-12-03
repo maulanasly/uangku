@@ -16,6 +16,10 @@ Iteration 3: multi-user accounts — Argon2id passwords, revocable session cooki
 endpoints, per-user data isolation across every table and query, login/register/logout UI with a
 route guard.
 
+Iteration 4: monthly-budget fixes (a category with only a budget is deletable, budgets list in a
+stable order, numeric inputs in the budgets editor), and optional single-binary deployment with
+`--features embed-web` (ADR-0004).
+
 Not done: WEB-005 (OpenAPI contract), theme preference, item price history (044),
 everything from WEB-030 onward (CSV migration), and the remaining operations items (060–065: deployment,
 backups, monitoring, rate limiting, email verification, password reset). Accounts exist, but public
@@ -89,7 +93,7 @@ of parity fixtures yet (WEB-033).
 
 | ID | Priority | Story | Acceptance criteria |
 |---|---|---|---|
-| WEB-060 | P0 | VPS deployment | HTTPS, reverse proxy, systemd process, and environment config work |
+| WEB-060 | P0 | VPS deployment | Single binary with `embed-web` behind TLS (or Caddy), systemd unit, environment config |
 | WEB-061 | P0 | SQLite backups | Automated backup runs and restore is documented |
 | WEB-062 | P0 | Secret handling | No provider secret appears in browser assets or logs |
 | WEB-063 | P0 | Resource test | App remains stable within 2 GB RAM and 2 CPU cores |

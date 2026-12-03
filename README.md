@@ -89,6 +89,8 @@ A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
 - **Analytics** — range presets, spending trend, previous-period comparison, category breakdown.
 - **Settings** — account sign-out and currency symbol.
 
+It can be deployed as a single binary: `cargo build --features embed-web` embeds the SPA into the
+API (see [ADR-0004](docs/adr/0004-embed-spa-in-api-binary.md)).
 Architecture, timeline, backlog, and ADRs are in [`docs/`](docs/README.md). It does not share code
 or data with the Flutter app yet (CSV import is planned).
 

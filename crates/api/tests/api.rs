@@ -99,6 +99,13 @@ async fn cannot_delete_category_in_use() {
     let (status, body) = call(&app, Method::DELETE, "/api/categories/cat_food", None).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "conflict");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("used by transactions"),
+        "message should explain the conflict: {body}"
+    );
 }
 
 #[tokio::test]

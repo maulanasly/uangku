@@ -4,6 +4,9 @@ pub mod db;
 pub mod error;
 pub mod routes;
 
+#[cfg(feature = "embed-web")]
+pub mod static_assets;
+
 use axum::{
     Router,
     http::{HeaderValue, Method, header},
@@ -33,9 +36,15 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
         Err(_) => CorsLayer::new(),
     };
 
-    Router::new()
+    let router = Router::new()
         .merge(routes::router())
         .layer(TraceLayer::new_for_http())
         .layer(cors)
-        .with_state(state)
+        .with_state(state);
+
+    // With `embed-web`, unmatched routes serve the SPA (and its client-side routes).
+    #[cfg(feature = "embed-web")]
+    let router = router.fallback(static_assets::serve);
+
+    router
 }

@@ -21,12 +21,26 @@ Configuration (environment variables):
 
 SQLite runs in WAL mode with foreign keys on and a 5 s busy timeout.
 
+## Single-binary mode (serves the web app)
+
+```sh
+(cd ../web && npm ci && npm run build)
+cargo run --features embed-web
+```
+
+The SPA build is embedded at compile time and served as the router fallback, so one
+process serves both the app and `/api` (ADR-0004). Fingerprinted assets are cached
+`immutable`; unknown non-API paths return `index.html` for client-side routing; unknown
+`/api/*` paths stay JSON 404. Without the feature, the API only serves JSON (use Vite's
+proxy in development).
+
 ## Checks
 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test        # integration tests use an in-memory database
+cargo test --features embed-web   # also covers the embedded-asset fallback
 ```
 
 ## Endpoints (iteration 1)
