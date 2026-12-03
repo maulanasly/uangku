@@ -11,6 +11,13 @@ import 'package:uangku/providers/database_provider.dart';
 import 'package:uangku/providers/transaction_provider.dart';
 import 'package:uangku/ui/analytics/analytics_screen.dart';
 
+/// Start of today: never in the future, always in the current month, and always
+/// inside the default "last 30 days" range, whatever day of the month tests run.
+DateTime _today() {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day);
+}
+
 void main() {
   late AppDatabase db;
   late TransactionRepository repo;
@@ -26,11 +33,10 @@ void main() {
   });
 
   Future<void> seedCurrentMonthExpense() async {
-    final now = DateTime.now();
     await repo.addTransaction(
       TransactionsCompanion.insert(
         id: 'an-1',
-        date: DateTime(now.year, now.month, 5),
+        date: _today(),
         amount: 60,
         category: 'cat_food',
         merchant: 'Kopi Kenangan',
@@ -123,11 +129,10 @@ void main() {
   });
 
   testWidgets('shows KPI total with delta vs previous period', (tester) async {
-    final now = DateTime.now();
     await repo.addTransaction(
       TransactionsCompanion.insert(
         id: 'kpi-cur',
-        date: DateTime(now.year, now.month, 5),
+        date: _today(),
         amount: 100,
         category: 'cat_food',
         merchant: 'Kopi Kenangan',
@@ -269,10 +274,9 @@ void main() {
   });
 
   testWidgets('shows top items by category when items exist', (tester) async {
-    final now = DateTime.now();
     await seedExpenseWithItems(
       id: 'ti-1',
-      date: DateTime(now.year, now.month, 3),
+      date: _today(),
       amount: 100,
       category: 'cat_food',
       items: [
@@ -317,7 +321,7 @@ void main() {
     final now = DateTime.now();
     await seedExpenseWithItems(
       id: 'tr-cur',
-      date: DateTime(now.year, now.month, 3),
+      date: _today(),
       amount: 100,
       category: 'cat_food',
       items: [(name: 'Nasi Goreng', total: 100)],
