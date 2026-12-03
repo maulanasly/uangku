@@ -4,7 +4,19 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - 'apps/web/**'
+      - 'crates/**'
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/web.yml'
   pull_request:
+    paths-ignore:
+      - 'apps/web/**'
+      - 'crates/**'
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/web.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1,0 +1,120 @@
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, patch},
+};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    error::{AppError, AppResult},
+};
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct Category {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewCategory {
+    pub id: Option<String>,
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CategoryPatch {
+    pub name: Option<String>,
+    pub icon: Option<String>,
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/categories", get(list).post(create))
+        .route("/categories/{id}", patch(update).delete(remove))
+}
+
+fn clean(value: &str, field: &str) -> AppResult<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(AppError::validation(format!("{field} must not be empty")));
+    }
+    Ok(value.to_string())
+}
+
+async fn fetch(pool: &sqlx::SqlitePool, id: &str) -> AppResult<Category> {
+    sqlx::query_as::<_, Category>("SELECT id, name, icon FROM categories WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(AppError::NotFound("category"))
+}
+
+async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<Category>>> {
+    let rows = sqlx::query_as::<_, Category>("SELECT id, name, icon FROM categories ORDER BY name")
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(Json(rows))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Json(body): Json<NewCategory>,
+) -> AppResult<(StatusCode, Json<Category>)> {
+    let id = match body.id {
+        Some(id) => clean(&id, "id")?,
+        None => Uuid::new_v4().to_string(),
+    };
+    let name = clean(&body.name, "name")?;
+    let icon = clean(&body.icon, "icon")?;
+
+    sqlx::query("INSERT INTO categories (id, name, icon) VALUES (?, ?, ?)")
+        .bind(&id)
+        .bind(&name)
+        .bind(&icon)
+        .execute(&state.pool)
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(Category { id, name, icon })))
+}
+
+async fn update(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<CategoryPatch>,
+) -> AppResult<Json<Category>> {
+    let mut current = fetch(&state.pool, &id).await?;
+    if let Some(name) = body.name {
+        current.name = clean(&name, "name")?;
+    }
+    if let Some(icon) = body.icon {
+        current.icon = clean(&icon, "icon")?;
+    }
+
+    sqlx::query("UPDATE categories SET name = ?, icon = ? WHERE id = ?")
+        .bind(&current.name)
+        .bind(&current.icon)
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+
+    Ok(Json(current))
+}
+
+async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<StatusCode> {
+    let result = sqlx::query("DELETE FROM categories WHERE id = ?")
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("category"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

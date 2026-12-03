@@ -1,0 +1,76 @@
+import type {
+	Category,
+	Transaction,
+	TransactionInput,
+	TransactionQuery
+} from './types';
+
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		readonly code: string,
+		message: string
+	) {
+		super(message);
+		this.name = 'ApiError';
+	}
+}
+
+type Fetch = typeof fetch;
+
+export function buildQuery(params: TransactionQuery): string {
+	const search = new URLSearchParams();
+	for (const [key, value] of Object.entries(params)) {
+		if (value === undefined || value === null || value === '') continue;
+		search.set(key, String(value));
+	}
+	const text = search.toString();
+	return text ? `?${text}` : '';
+}
+
+export function createApi(fetchFn: Fetch = fetch, base = '') {
+	async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+		const response = await fetchFn(`${base}${path}`, {
+			method,
+			headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+			body: body === undefined ? undefined : JSON.stringify(body)
+		});
+
+		if (response.status === 204) return undefined as T;
+
+		const text = await response.text();
+		const data = text ? JSON.parse(text) : null;
+		if (!response.ok) {
+			const error = data?.error;
+			throw new ApiError(
+				response.status,
+				error?.code ?? 'unknown',
+				error?.message ?? `Request failed (${response.status})`
+			);
+		}
+		return data as T;
+	}
+
+	return {
+		listCategories: () => request<Category[]>('GET', '/api/categories'),
+		createCategory: (input: { name: string; icon: string }) =>
+			request<Category>('POST', '/api/categories', input),
+		updateCategory: (id: string, input: Partial<{ name: string; icon: string }>) =>
+			request<Category>('PATCH', `/api/categories/${encodeURIComponent(id)}`, input),
+		deleteCategory: (id: string) =>
+			request<void>('DELETE', `/api/categories/${encodeURIComponent(id)}`),
+
+		listTransactions: (query: TransactionQuery = {}) =>
+			request<Transaction[]>('GET', `/api/transactions${buildQuery(query)}`),
+		getTransaction: (id: string) =>
+			request<Transaction>('GET', `/api/transactions/${encodeURIComponent(id)}`),
+		createTransaction: (input: TransactionInput) =>
+			request<Transaction>('POST', '/api/transactions', input),
+		updateTransaction: (id: string, input: Partial<TransactionInput>) =>
+			request<Transaction>('PATCH', `/api/transactions/${encodeURIComponent(id)}`, input),
+		deleteTransaction: (id: string) =>
+			request<void>('DELETE', `/api/transactions/${encodeURIComponent(id)}`)
+	};
+}
+
+export const api = createApi();
