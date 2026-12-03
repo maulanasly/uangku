@@ -33,6 +33,12 @@ There is no `.env.example`; create `.env` manually before running.
 - `lib/core/services/gemini_service.dart` — receipt OCR via `google_generative_ai` (model `gemini-1.5-flash`). Has separate `parseReceiptFromBytes` for web; `parseReceiptFromImage` throws on web.
 - `lib/ui/` — feature screens: `dashboard`, `scanner`, `settings`, `transactions`
 
+## Web version (separate from Flutter)
+
+- `crates/api` — Rust Axum + SQLx + SQLite API. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (run inside `crates/api`). sqlx 0.9 rejects dynamically built SQL strings except via `QueryBuilder`.
+- `apps/web` — SvelteKit 3 / Svelte 5 SPA. `npm run check`, `npm test`, `npm run build` (run inside `apps/web`). Import `src/lib` via `#lib/<file>.js` (explicit extension required).
+- The root `web/` directory belongs to Flutter web; don't put the Svelte app there. Plan and ADRs are in `docs/`.
+
 ## Lint rules that bite
 
 `analysis_options.yaml` enforces `require_trailing_commas`, `avoid_print`, and `prefer_const_*`. Multi-line collections/calls need trailing commas or `flutter analyze` fails. Don't use `print`; use a logger/debug.

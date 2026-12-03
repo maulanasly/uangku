@@ -1,0 +1,38 @@
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod routes;
+
+use axum::{
+    Router,
+    http::{HeaderValue, Method, header},
+};
+use sqlx::SqlitePool;
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: SqlitePool,
+}
+
+pub fn app(state: AppState, cors_origin: &str) -> Router {
+    let cors = match HeaderValue::from_str(cors_origin) {
+        Ok(origin) => CorsLayer::new()
+            .allow_origin(origin)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers([header::CONTENT_TYPE]),
+        Err(_) => CorsLayer::new(),
+    };
+
+    Router::new()
+        .merge(routes::router())
+        .layer(TraceLayer::new_for_http())
+        .layer(cors)
+        .with_state(state)
+}

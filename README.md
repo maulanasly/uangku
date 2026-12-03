@@ -76,6 +76,14 @@ Receipt scanning runs on-device or via cloud APIs:
 
 All images are converted to JPEG before processing (HEIC from iOS gallery is handled automatically). Nothing is saved until the user confirms in the review dialog.
 
+## Web version (in progress)
+
+A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
+[`apps/web`](apps/web) backed by a Rust/SQLite API in [`crates/api`](crates/api).
+Iteration 1 covers categories and transactions (with line items) CRUD, search/filter/sort,
+and a responsive shell. Architecture, timeline, backlog, and ADRs are in [`docs/`](docs/README.md).
+It does not share code or data with the Flutter app yet (CSV import is planned).
+
 ## Definition of Done
 
 Features are merged to `master` only after `flutter analyze` and `flutter test` pass, the README is updated, and the change is verified end-to-end.

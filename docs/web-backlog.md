@@ -3,6 +3,16 @@
 **Status:** Proposed  
 **Priority:** P0 is required for MVP; P1 is important; P2 is later
 
+## Iteration 1 status
+
+Done: WEB-001, 002, 003 (migration `0001_init.sql` creates the full Drift-equivalent schema),
+004 (`.github/workflows/web.yml`), 010–015 (API), 020, 022, and the category part of 023.
+Not done: WEB-005 (OpenAPI contract), 021 (dashboard), budgets/currency/theme settings,
+and everything from WEB-030 onward.
+
+Known follow-ups: transaction totals are not cross-checked against item totals;
+money is stored as `REAL` (see `crates/api/README.md`); the web UI currency symbol is fixed to `$`.
+
 ## Foundation
 
 | ID | Priority | Story | Acceptance criteria |
