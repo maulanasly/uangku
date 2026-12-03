@@ -38,6 +38,9 @@ cargo test        # integration tests use an in-memory database
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |
 | POST | `/api/transactions` | Parent and `items` are written atomically |
 | GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
+| GET | `/api/budgets` | Category name included |
+| PUT, DELETE | `/api/budgets/{category_id}` | Idempotent upsert; one budget per category |
+| GET | `/api/analytics/spending?from=YYYY-MM-DD&to=YYYY-MM-DD` | Inclusive `to`; daily buckets for ≤60 days, monthly otherwise; zero-filled gaps; expense rows only; `previousTotal` for the preceding equal-length window |
 
 JSON uses camelCase. Dates are RFC 3339 and normalized to UTC milliseconds.
 Errors look like `{"error": {"code": "validation" | "not_found" | "conflict" | "internal", "message": "…"}}`.
@@ -45,5 +48,5 @@ Errors look like `{"error": {"code": "validation" | "not_found" | "conflict" | "
 Money is stored as `REAL` for parity with the Flutter/Drift schema. Revisit
 (integer minor units) before multi-currency or accounting features.
 
-Budgets, shopping lists, analytics, CSV, OCR, and auth have tables or plans but no endpoints yet
-(see [`docs/web-backlog.md`](../../docs/web-backlog.md)).
+Shopping lists, item price history, CSV import/export, receipts/OCR, and auth have tables or plans but
+no endpoints yet (see [`docs/web-backlog.md`](../../docs/web-backlog.md)).

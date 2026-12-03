@@ -1,0 +1,99 @@
+export type RangePreset = '30d' | '90d' | '6mo' | 'thisYear' | 'allTime' | 'custom';
+
+export interface DateRange {
+	from: string;
+	to: string;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Local calendar date as `YYYY-MM-DD`. */
+export function isoDay(date: Date): string {
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** First and last day of a month, mirroring the Flutter dashboard's month navigation. */
+export function monthRange(month: Date): DateRange {
+	return {
+		from: isoDay(new Date(month.getFullYear(), month.getMonth(), 1)),
+		to: isoDay(new Date(month.getFullYear(), month.getMonth() + 1, 0))
+	};
+}
+
+export function shiftMonth(month: Date, delta: number): Date {
+	return new Date(month.getFullYear(), month.getMonth() + delta, 1);
+}
+
+export function monthLabel(month: Date): string {
+	return month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+export function isCurrentMonth(month: Date, now = new Date()): boolean {
+	return month.getFullYear() === now.getFullYear() && month.getMonth() === now.getMonth();
+}
+
+export function daysInMonth(month: Date): number {
+	return new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+}
+
+/** Days remaining in the month, counting today (matches `SummaryCalculator.daysLeftInMonth`). */
+export function daysLeftInMonth(now = new Date()): number {
+	const left = daysInMonth(now) - now.getDate() + 1;
+	return left < 1 ? 1 : left;
+}
+
+/** Daily allowance for the rest of the month, as on the Flutter dashboard pacing card. */
+export function dailyAllowance(remaining: number, now = new Date()): number {
+	return remaining / daysLeftInMonth(now);
+}
+
+/** Presets from the Flutter analytics range chips. Mirrors `AnalyticsRangeNotifier`. */
+export function presetRange(preset: RangePreset, now = new Date()): DateRange | null {
+	switch (preset) {
+		case '30d': {
+			const start = new Date(now);
+			start.setDate(start.getDate() - 30);
+			return { from: isoDay(start), to: isoDay(now) };
+		}
+		case '90d': {
+			const start = new Date(now);
+			start.setDate(start.getDate() - 90);
+			return { from: isoDay(start), to: isoDay(now) };
+		}
+		case '6mo':
+			return {
+				from: isoDay(new Date(now.getFullYear(), now.getMonth() - 6, 1)),
+				to: isoDay(now)
+			};
+		case 'thisYear':
+			return { from: isoDay(new Date(now.getFullYear(), 0, 1)), to: isoDay(now) };
+		case 'allTime':
+			return null;
+		case 'custom':
+			return null;
+	}
+}
+
+export const presetLabels: Record<RangePreset, string> = {
+	'30d': 'Last 30 days',
+	'90d': 'Last 90 days',
+	'6mo': 'Last 6 months',
+	thisYear: 'This year',
+	allTime: 'All time',
+	custom: 'Custom'
+};
+
+/** Compact axis label: `12/3` for daily buckets, `Dec` for monthly ones. */
+export function axisLabel(key: string, isDaily: boolean): string {
+	if (isDaily) return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
+	const month = Number(key.slice(5, 7));
+	return new Date(Number(key.slice(0, 4)), month - 1, 1).toLocaleDateString(undefined, {
+		month: 'short'
+	});
+}
+
+/** Percentage change against the previous period, or null when there is no baseline. */
+export function percentChange(current: number, previous: number): number | null {
+	if (previous <= 0) return null;
+	return ((current - previous) / previous) * 100;
+}

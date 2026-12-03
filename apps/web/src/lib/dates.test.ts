@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import {
+	axisLabel,
+	dailyAllowance,
+	daysInMonth,
+	daysLeftInMonth,
+	isoDay,
+	isCurrentMonth,
+	monthRange,
+	percentChange,
+	presetRange,
+	shiftMonth
+} from './dates.js';
+
+describe('month helpers (parity with SummaryCalculator)', () => {
+	it('builds an inclusive month range', () => {
+		expect(monthRange(new Date(2026, 11, 15))).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+		expect(monthRange(new Date(2026, 1, 1))).toEqual({ from: '2026-02-01', to: '2026-02-28' });
+		expect(monthRange(new Date(2028, 1, 1))).toEqual({ from: '2028-02-01', to: '2028-02-29' });
+	});
+
+	it('shifts across year boundaries', () => {
+		expect(isoDay(shiftMonth(new Date(2026, 0, 1), -1))).toBe('2025-12-01');
+		expect(isoDay(shiftMonth(new Date(2026, 11, 1), 2))).toBe('2027-02-01');
+	});
+
+	it('counts days in the month and days left including today', () => {
+		expect(daysInMonth(new Date(2026, 11, 3))).toBe(31);
+		expect(daysLeftInMonth(new Date(2026, 11, 31))).toBe(1);
+		expect(daysLeftInMonth(new Date(2026, 11, 1))).toBe(31);
+		expect(dailyAllowance(310, new Date(2026, 11, 1))).toBeCloseTo(10);
+		expect(dailyAllowance(-50, new Date(2026, 11, 26))).toBeCloseTo(-50 / 6);
+	});
+
+	it('detects the current month', () => {
+		const now = new Date(2026, 11, 3);
+		expect(isCurrentMonth(new Date(2026, 11, 1), now)).toBe(true);
+		expect(isCurrentMonth(new Date(2026, 10, 1), now)).toBe(false);
+		expect(isCurrentMonth(new Date(2025, 11, 1), now)).toBe(false);
+	});
+});
+
+describe('presetRange', () => {
+	const now = new Date(2026, 11, 3);
+
+	it('matches the Flutter analytics presets', () => {
+		expect(presetRange('30d', now)).toEqual({ from: '2026-11-03', to: '2026-12-03' });
+		expect(presetRange('90d', now)).toEqual({ from: '2026-09-04', to: '2026-12-03' });
+		expect(presetRange('6mo', now)).toEqual({ from: '2026-06-01', to: '2026-12-03' });
+		expect(presetRange('thisYear', now)).toEqual({ from: '2026-01-01', to: '2026-12-03' });
+		expect(presetRange('allTime', now)).toBeNull();
+		expect(presetRange('custom', now)).toBeNull();
+	});
+});
+
+describe('percentChange', () => {
+	it('returns null without a baseline and the signed change otherwise', () => {
+		expect(percentChange(100, 0)).toBeNull();
+		expect(percentChange(100, 40)).toBeCloseTo(150);
+		expect(percentChange(40, 100)).toBeCloseTo(-60);
+		expect(percentChange(0, 100)).toBeCloseTo(-100);
+	});
+});
+
+describe('axisLabel', () => {
+	it('labels daily keys as month/day and monthly keys by month name', () => {
+		expect(axisLabel('2026-12-03', true)).toBe('12/3');
+		expect(axisLabel('2026-03-01', true)).toBe('3/1');
+		expect(axisLabel('2026-03', false)).toMatch(/Mar/);
+	});
+});

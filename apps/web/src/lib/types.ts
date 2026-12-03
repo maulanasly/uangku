@@ -6,6 +6,13 @@ export interface Category {
 	icon: string;
 }
 
+export interface Budget {
+	id: string;
+	categoryId: string;
+	categoryName: string;
+	monthlyLimit: number;
+}
+
 export interface TransactionItem {
 	id: string;
 	transactionId: string;
@@ -54,4 +61,25 @@ export interface TransactionQuery {
 	direction?: 'asc' | 'desc';
 	limit?: number;
 	offset?: number;
+}
+
+export interface SpendingPoint {
+	key: string;
+	amount: number;
+}
+
+export interface CategorySpending {
+	category: string;
+	name: string;
+	amount: number;
+}
+
+export interface Spending {
+	from: string;
+	to: string;
+	total: number;
+	previousTotal: number;
+	isDaily: boolean;
+	points: SpendingPoint[];
+	categories: CategorySpending[];
 }

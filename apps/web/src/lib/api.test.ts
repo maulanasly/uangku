@@ -52,4 +52,20 @@ describe('createApi', () => {
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({ status: 409, code: 'conflict', message: 'in use' });
 	});
+
+	it('upserts budgets by category and reads spending for a range', async () => {
+		const fetchFn = mockFetch(200, { id: 'b1', categoryId: 'cat_food', monthlyLimit: 10 });
+		const api = createApi(fetchFn as unknown as typeof fetch);
+
+		await api.setBudget('cat_food', 10);
+		const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/budgets/cat_food');
+		expect(init.method).toBe('PUT');
+		expect(init.body).toBe(JSON.stringify({ monthlyLimit: 10 }));
+
+		await api.spending('2026-12-01', '2026-12-31');
+		expect((fetchFn.mock.calls[1] as unknown as [string])[0]).toBe(
+			'/api/analytics/spending?from=2026-12-01&to=2026-12-31'
+		);
+	});
 });

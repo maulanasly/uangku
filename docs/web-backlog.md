@@ -3,15 +3,22 @@
 **Status:** Proposed  
 **Priority:** P0 is required for MVP; P1 is important; P2 is later
 
-## Iteration 1 status
+## Status
 
-Done: WEB-001, 002, 003 (migration `0001_init.sql` creates the full Drift-equivalent schema),
+Iteration 1: WEB-001, 002, 003 (migration `0001_init.sql` creates the full Drift-equivalent schema),
 004 (`.github/workflows/web.yml`), 010–015 (API), 020, 022, and the category part of 023.
-Not done: WEB-005 (OpenAPI contract), 021 (dashboard), budgets/currency/theme settings,
-and everything from WEB-030 onward.
 
-Known follow-ups: transaction totals are not cross-checked against item totals;
-money is stored as `REAL` (see `crates/api/README.md`); the web UI currency symbol is fixed to `$`.
+Iteration 2: budgets (015 UI + `/api/budgets`), dashboard (021), analytics range presets and
+breakdowns (042, 043 partially — no top-items or budget-line overlay yet), currency setting (023).
+`/api/analytics/spending` mirrors the Flutter daily/monthly bucketing rule and previous-period delta.
+
+Not done: WEB-005 (OpenAPI contract), theme preference, item price history (044),
+everything from WEB-030 onward (CSV migration), and all operations items (060–065: deployment,
+backups, monitoring, rate limiting) — the API still has no authentication.
+
+Known follow-ups: transaction totals are not cross-checked against item totals; money is stored as
+`REAL` (see `crates/api/README.md`); analytics has no per-item breakdown; the web UI has no barcode
+of parity fixtures yet (WEB-033).
 
 ## Foundation
 

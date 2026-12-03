@@ -80,8 +80,9 @@ All images are converted to JPEG before processing (HEIC from iOS gallery is han
 
 A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
 [`apps/web`](apps/web) backed by a Rust/SQLite API in [`crates/api`](crates/api).
-Iteration 1 covers categories and transactions (with line items) CRUD, search/filter/sort,
-and a responsive shell. Architecture, timeline, backlog, and ADRs are in [`docs/`](docs/README.md).
+It covers the dashboard (monthly totals, budget progress, daily allowance), categories and
+transactions (with line items) CRUD with search/filter/sort, per-category budgets, an analytics
+page with range presets and spending trends, and a currency preference. Architecture, timeline, backlog, and ADRs are in [`docs/`](docs/README.md).
 It does not share code or data with the Flutter app yet (CSV import is planned).
 
 ## Definition of Done

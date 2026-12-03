@@ -7,8 +7,11 @@
 	let { children }: LayoutProps = $props();
 
 	const links = [
+		{ href: '/dashboard', label: 'Dashboard' },
 		{ href: '/transactions', label: 'Transactions' },
-		{ href: '/categories', label: 'Categories' }
+		{ href: '/analytics', label: 'Analytics' },
+		{ href: '/budgets', label: 'Budgets' },
+		{ href: '/settings', label: 'Settings' }
 	];
 </script>
 
@@ -19,7 +22,7 @@
 
 <div class="shell">
 	<header>
-		<a class="brand" href="/transactions">Uangku</a>
+		<a class="brand" href="/dashboard">Uangku</a>
 		<nav aria-label="Main">
 			{#each links as link (link.href)}
 				<a
@@ -61,6 +64,7 @@
 	nav {
 		display: flex;
 		gap: 0.25rem;
+		flex-wrap: wrap;
 	}
 
 	nav a {
