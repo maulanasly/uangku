@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { isCurrentMonth, monthKey, monthLabel, shiftMonth } from '#lib/dates.js';
+	import MonthSwitcher from '#lib/components/MonthSwitcher.svelte';
+	import { monthKey, monthLabel } from '#lib/dates.js';
 	import type { Budget, Category } from '#lib/types.js';
 
 	const now = new Date();
@@ -81,38 +82,31 @@
 	}
 </script>
 
+<svelte:head><title>Budgets · Uangku</title></svelte:head>
+
 <div class="page-header">
 	<h1>Budgets</h1>
 	<a href="/categories">Manage categories</a>
 </div>
 
-<div class="card month">
-	<button onclick={() => (month = shiftMonth(month, -1))} aria-label="Previous month">‹</button>
-	<div class="label">
-		<strong>{monthLabel(month)}</strong>
-		{#if !isCurrentMonth(month)}
-			<button
-				class="link"
-				onclick={() => (month = new Date(now.getFullYear(), now.getMonth(), 1))}
-			>
-				Back to today
-			</button>
-		{/if}
-	</div>
-	<button onclick={() => (month = shiftMonth(month, 1))} aria-label="Next month">›</button>
-</div>
+<MonthSwitcher bind:month />
 
 <p class="muted">
-	Monthly spending limit per category. A change applies from {monthLabel(month)} onward and leaves
-	earlier months untouched. Leave a field empty to stop the budget from this month on.
+	A limit you save applies from {monthLabel(month)} onward; earlier months keep theirs. Clear a
+	field and save to stop that budget from {monthLabel(month)}.
 </p>
 
 {#if error}
-	<p class="error" role="alert">{error} <button onclick={load}>Retry</button></p>
+	<p class="error" role="alert">{error} <button onclick={load}>Try again</button></p>
 {/if}
 
 {#if loading}
-	<p class="muted">Loading…</p>
+	<p class="muted">Loading budgets for {monthLabel(month)}…</p>
+{:else if categories.length === 0}
+	<p class="muted">
+		Budgets are set per category, and there are none yet.
+		<a href="/categories">Add a category</a> first.
+	</p>
 {:else}
 	<ul class="list">
 		{#each categories as category (category.id)}
@@ -131,6 +125,7 @@
 					/>
 					<button
 						class="primary"
+						aria-label={`Save ${category.name} budget`}
 						disabled={saving === category.id}
 						onclick={() => save(category.id)}
 					>
@@ -143,32 +138,6 @@
 {/if}
 
 <style>
-	.month {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		margin-bottom: 0.75rem;
-	}
-
-	.month button {
-		font-size: 1.25rem;
-		padding: 0.25rem 0.75rem;
-	}
-
-	.label {
-		display: flex;
-		align-items: center;
-	}
-
-	.link {
-		border: none;
-		background: none;
-		color: var(--primary-dark);
-		padding: 0 0 0 0.5rem;
-		font-size: 0.85rem;
-	}
-
 	.list {
 		list-style: none;
 		padding: 0;

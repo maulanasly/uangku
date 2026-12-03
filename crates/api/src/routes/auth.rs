@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use axum::{
     Json, Router,
     extract::State,
@@ -7,6 +9,7 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::{
@@ -19,11 +22,17 @@ use crate::{
     rate_limit::ClientKey,
 };
 
-#[derive(Debug, Serialize)]
+/// Same symbols the Flutter app offers (`PreferencesService.supportedSymbols`).
+pub const CURRENCIES: [&str; 5] = ["$", "Rp", "€", "£", "¥"];
+pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+
+#[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
     pub id: String,
     pub email: String,
+    pub currency: String,
+    pub theme: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +40,13 @@ pub struct User {
 pub struct Credentials {
     pub email: String,
     pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreferencesPatch {
+    pub currency: Option<String>,
+    pub theme: Option<String>,
 }
 
 fn limit_auth(state: &AppState, client: &ClientKey) -> AppResult<()> {
@@ -45,7 +61,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
-        .route("/auth/me", get(me))
+        .route("/auth/me", get(me).patch(update_preferences))
 }
 
 fn with_cookie(mut response: Response, cookie: String) -> Response {
@@ -53,6 +69,14 @@ fn with_cookie(mut response: Response, cookie: String) -> Response {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
+}
+
+async fn load_user(pool: &SqlitePool, id: &str) -> AppResult<User> {
+    sqlx::query_as::<_, User>("SELECT id, email, currency, theme FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(AppError::NotFound("user"))
 }
 
 async fn register(
@@ -87,13 +111,19 @@ async fn register(
     auth::seed_categories(&mut tx, &user_id).await?;
     tx.commit().await?;
 
-    let session = create_session(&state.pool, &user_id).await?;
-    let body = Json(User { id: user_id, email });
+    let session = create_session(&state.pool, &user_id, state.secure_cookies).await?;
+    let user = load_user(&state.pool, &user_id).await?;
     Ok(with_cookie(
-        (StatusCode::CREATED, body).into_response(),
+        (StatusCode::CREATED, Json(user)).into_response(),
         session.cookie,
     ))
 }
+
+/// A real Argon2id hash, verified when the email is unknown so the response
+/// takes as long as a wrong password and does not reveal which emails exist.
+static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
+    hash_password("uangku-timing-equaliser").expect("hashing a constant cannot fail")
+});
 
 async fn login(
     State(state): State<AppState>,
@@ -109,20 +139,18 @@ async fn login(
             .fetch_optional(&state.pool)
             .await?;
 
-    // Verify against a dummy hash when the account is missing so that response
-    // timing does not reveal which emails are registered.
     let Some((user_id, password_hash)) = row else {
-        let _ = verify_password(&body.password, DUMMY_HASH);
+        let _ = verify_password(&body.password, &DUMMY_HASH);
         return Err(AppError::Unauthorized("invalid email or password".into()));
     };
     if !verify_password(&body.password, &password_hash) {
         return Err(AppError::Unauthorized("invalid email or password".into()));
     }
 
-    let session = create_session(&state.pool, &user_id).await?;
-    let body = Json(User { id: user_id, email });
+    let session = create_session(&state.pool, &user_id, state.secure_cookies).await?;
+    let user = load_user(&state.pool, &user_id).await?;
     Ok(with_cookie(
-        (StatusCode::OK, body).into_response(),
+        (StatusCode::OK, Json(user)).into_response(),
         session.cookie,
     ))
 }
@@ -146,12 +174,49 @@ async fn logout(
     ))
 }
 
-async fn me(user: AuthUser) -> Json<User> {
-    Json(User {
-        id: user.id,
-        email: user.email,
-    })
+async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<User>> {
+    Ok(Json(load_user(&state.pool, &user.id).await?))
 }
 
-/// Argon2id hash of a value nobody can supply, used to equalise login timing.
-const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZS1kdW1teS1zYWx0$USq1G3c8Hh0kG3k0m8Yt1sXwT5QdQ0mS9d0p5n2oV6I";
+async fn update_preferences(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<PreferencesPatch>,
+) -> AppResult<Json<User>> {
+    if let Some(currency) = &body.currency {
+        if !CURRENCIES.contains(&currency.as_str()) {
+            return Err(AppError::validation(format!(
+                "currency must be one of {}",
+                CURRENCIES.join(" ")
+            )));
+        }
+        sqlx::query("UPDATE users SET currency = ? WHERE id = ?")
+            .bind(currency)
+            .bind(&user.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(theme) = &body.theme {
+        if !THEMES.contains(&theme.as_str()) {
+            return Err(AppError::validation("theme must be system, light, or dark"));
+        }
+        sqlx::query("UPDATE users SET theme = ? WHERE id = ?")
+            .bind(theme)
+            .bind(&user.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Json(load_user(&state.pool, &user.id).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dummy_hash_is_a_real_argon2_hash() {
+        assert!(DUMMY_HASH.starts_with("$argon2id$"));
+        assert!(verify_password("uangku-timing-equaliser", &DUMMY_HASH));
+        assert!(!verify_password("anything else", &DUMMY_HASH));
+    }
+}

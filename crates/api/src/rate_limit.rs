@@ -7,22 +7,27 @@ use std::{
 
 use axum::{extract::ConnectInfo, http::request::Parts};
 
-/// Best-effort client identity for rate limiting: the proxy header when the API
-/// sits behind one, otherwise the peer address, otherwise a shared fallback.
-/// Tests (which call the router directly) fall into the fallback bucket.
+use crate::AppState;
+
+/// Client identity for rate limiting: the peer address, or `X-Forwarded-For`
+/// when `trust_proxy` is set. Requests without either share one bucket.
 pub struct ClientKey(pub String);
 
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientKey {
+impl axum::extract::FromRequestParts<AppState> for ClientKey {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        if let Some(forwarded) = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if state.trust_proxy
+            && let Some(forwarded) = parts
+                .headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(',').next())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
         {
             return Ok(Self(forwarded.to_string()));
         }

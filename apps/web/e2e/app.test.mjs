@@ -1,0 +1,211 @@
+// Browser click-through against a running API that serves the SPA
+// (`cargo run --features embed-web`). Usage:
+//   BASE=http://127.0.0.1:8080 CHROME=/usr/bin/google-chrome npm run e2e
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { chromium } from 'playwright-core';
+
+const BASE = process.env.BASE ?? 'http://127.0.0.1:8080';
+const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
+const email = `e2e-${Date.now()}@example.com`;
+const password = 'correct horse battery';
+
+let browser;
+let page;
+const consoleErrors = [];
+
+before(async () => {
+	browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+	page = await browser.newPage();
+	page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
+	page.on('console', (m) => {
+		// The run provokes 401 (signed-out probe, wrong password) and 409 (deleting a used category).
+		const expected = /status of (401|409)\b/.test(m.text());
+		if (m.type() === 'error' && !expected) consoleErrors.push(m.text());
+	});
+});
+
+after(async () => {
+	await browser?.close();
+});
+
+/** SPA navigations replace history without a load event, so poll the URL. */
+async function atUrl(pattern) {
+	await page.waitForFunction(
+		(source) => new RegExp(source).test(location.pathname + location.search),
+		pattern.source
+	);
+}
+
+async function visit(path) {
+	await page.goto(`${BASE}${path}`);
+	await page.waitForSelector('h1');
+}
+
+async function addTransaction({ merchant, category, amount, items = [] }) {
+	await visit('/transactions/new');
+	await page.selectOption('select', category);
+	await page.getByLabel('Merchant').fill(merchant);
+	if (items.length === 0) {
+		await page.getByLabel(/^Amount/).fill(String(amount));
+	}
+	for (const [index, item] of items.entries()) {
+		await page.getByRole('button', { name: 'Add item' }).click();
+		await page.getByLabel(`Item ${index + 1}`, { exact: true }).fill(item.name);
+		await page.getByLabel('Total').nth(index).fill(String(item.total));
+	}
+	await page.getByRole('button', { name: 'Save transaction' }).click();
+	await atUrl(/\/transactions$/);
+	await page.waitForSelector('.list');
+}
+
+describe('uangku web', () => {
+	it('redirects a signed-out visitor to sign in, keeping the destination', async () => {
+		await page.goto(`${BASE}/budgets`);
+		await atUrl(/\/login\?next=%2Fbudgets/);
+	});
+
+	it('registers and lands on the dashboard with an honest empty state', async () => {
+		await page.getByRole('link', { name: 'Create one' }).click();
+		await page.getByRole('heading', { name: 'Create account' }).waitFor();
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password', { exact: true }).fill(password);
+		await page.getByLabel('Confirm password').fill(password);
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await Promise.race([
+			atUrl(/\/dashboard/),
+			page
+				.locator('.error')
+				.waitFor()
+				.then(async () => {
+					// e.g. 429 after repeated runs against one server: restart it.
+					throw new Error(`registration failed: ${await page.locator('.error').textContent()}`);
+				})
+		]);
+		await page.getByText('No budgets apply to this month.').waitFor();
+	});
+
+	it('derives the amount from line items', async () => {
+		await addTransaction({
+			merchant: 'Yogya Junction',
+			category: 'cat_food',
+			items: [
+				{ name: 'Milk 1L', total: 18.5 },
+				{ name: 'Bread', total: 12 }
+			]
+		});
+		const row = page.locator('.row', { hasText: 'Yogya Junction' });
+		assert.match(await row.textContent(), /\$30\.50/);
+		assert.match(await row.textContent(), /2 items/);
+	});
+
+	it('records a plain amount and an unbudgeted category', async () => {
+		await addTransaction({ merchant: 'Grab', category: 'cat_transport', amount: 20 });
+		await page.locator('.row', { hasText: 'Grab' }).waitFor();
+	});
+
+	it('saves a budget for the shown month and shows progress with the pace marker', async () => {
+		await visit('/budgets');
+		await page.locator('#budget-cat_food').fill('100');
+		await page.getByRole('button', { name: 'Save Food & Dining budget' }).click();
+		await page.waitForFunction(
+			() => document.querySelector('#budget-cat_food')?.value === '100'
+		);
+
+		await visit('/dashboard');
+		await page.getByText('Left to spend').waitFor();
+		const figure = (await page.locator('.figure').textContent()).trim();
+		assert.equal(figure, '$69.50', 'only budgeted spending counts');
+		assert.equal(await page.locator('.pace').count(), 2, 'overall bar and the food bar');
+		assert.match(await page.locator('main').textContent(), /Spent without a budget/);
+		assert.match(await page.locator('main').textContent(), /Transportation/);
+	});
+
+	it('keeps a past month free of the current budget and of pace markers', async () => {
+		await page.getByRole('button', { name: 'Previous month' }).click();
+		await page.getByText('No budgets apply to this month.').waitFor();
+		assert.equal(await page.locator('.pace').count(), 0);
+		await page.getByRole('button', { name: 'Back to this month' }).click();
+		await page.getByText('Left to spend').waitFor();
+	});
+
+	it('answers the analytics question with real totals', async () => {
+		await visit('/analytics');
+		await page.getByRole('heading', { name: 'How much did I spend each day?' }).waitFor();
+		assert.match(await page.locator('.summary').textContent(), /\$50\.50/);
+		await page.getByRole('button', { name: 'This year' }).click();
+		await page.getByRole('heading', { name: /each (day|month)\?/ }).waitFor();
+	});
+
+	it('stores currency and theme on the account', async () => {
+		await visit('/settings');
+		await page.getByLabel('Rp').check();
+		await page.getByText('Currency saved.').waitFor();
+		await page.getByLabel('Dark').check();
+		await page.getByText('Theme saved.').waitFor();
+		assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+
+		await visit('/transactions');
+		assert.match(await page.locator('.summary').textContent(), /Rp50\.50/);
+	});
+
+	it('renames a category and refuses to delete one in use with a reason', async () => {
+		await visit('/categories');
+		page.once('dialog', (d) => d.accept());
+		await page.locator('.row', { hasText: 'Food & Dining' }).getByRole('button', { name: 'Delete' }).click();
+		await page.locator('.error').waitFor();
+		assert.match(await page.locator('.error').textContent(), /used by transactions/);
+
+		await page.locator('.row', { hasText: 'Salary' }).getByRole('button', { name: 'Rename' }).click();
+		await page.getByLabel('Rename Salary').fill('Income');
+		await page.getByRole('button', { name: 'Save' }).click();
+		await page.locator('.row', { hasText: 'Income' }).waitFor();
+	});
+
+	it('fits a 375px screen on every page without horizontal overflow', async () => {
+		await page.setViewportSize({ width: 375, height: 800 });
+		const titles = new Set();
+		for (const path of [
+			'/dashboard',
+			'/transactions',
+			'/transactions/new',
+			'/analytics',
+			'/budgets',
+			'/categories',
+			'/settings'
+		]) {
+			await visit(path);
+			await page.waitForLoadState('networkidle');
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			);
+			assert.equal(overflow, 0, `${path} overflows by ${overflow}px`);
+			assert.equal(await page.locator('h1').count(), 1, `${path} has one h1`);
+			titles.add(await page.title());
+		}
+		assert.equal(titles.size, 7, 'every page has its own title');
+		await page.setViewportSize({ width: 1000, height: 800 });
+	});
+
+	it('signs out, guards pages, and signs back in to the same data', async () => {
+		await visit('/dashboard');
+		await page.getByRole('button', { name: 'Sign out' }).click();
+		await atUrl(/\/login/);
+		await page.goto(`${BASE}/transactions`);
+		await atUrl(/\/login\?next=%2Ftransactions/);
+
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password').fill('not the password');
+		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.locator('.error').waitFor();
+
+		await page.getByLabel('Password').fill(password);
+		await page.getByRole('button', { name: 'Sign in' }).click();
+		await atUrl(/\/transactions/);
+		await page.locator('.row', { hasText: 'Yogya Junction' }).waitFor();
+	});
+
+	it('logged no console errors along the way', () => {
+		assert.deepEqual(consoleErrors, []);
+	});
+});

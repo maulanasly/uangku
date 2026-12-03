@@ -105,3 +105,26 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --features embed-web -- -D warnings
           cargo test --features embed-web
+
+      - name: Start the embedded binary
+        working-directory: crates/api
+        env:
+          UANGKU_DATABASE_URL: sqlite://${{ runner.temp }}/e2e.sqlite
+          UANGKU_SECURE_COOKIES: '0'
+        run: |
+          cargo build --features embed-web
+          ./target/debug/uangku-api > "${{ runner.temp }}/api.log" 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && exit 0; sleep 1; done
+          cat "${{ runner.temp }}/api.log"
+          exit 1
+
+      - name: Browser click-through
+        working-directory: apps/web
+        env:
+          BASE: http://127.0.0.1:8080
+          CHROME: /usr/bin/google-chrome
+        run: npm run e2e
+
+      - name: API log
+        if: failure()
+        run: cat "${{ runner.temp }}/api.log"

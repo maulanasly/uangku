@@ -42,17 +42,19 @@
 			Email
 			<input type="email" autocomplete="email" bind:value={email} required />
 		</label>
-		<label>
-			Password
+		<div class="field">
+			<label for="password">Password</label>
 			<input
+				id="password"
 				type="password"
 				autocomplete="new-password"
 				minlength={MIN_PASSWORD}
+				aria-describedby="password-hint"
 				bind:value={password}
 				required
 			/>
-			<span class="hint">At least {MIN_PASSWORD} characters.</span>
-		</label>
+			<span id="password-hint" class="hint muted">At least {MIN_PASSWORD} characters.</span>
+		</div>
 		<label>
 			Confirm password
 			<input type="password" autocomplete="new-password" bind:value={confirm} required />
@@ -77,19 +79,16 @@
 		gap: 0.75rem;
 	}
 
-	label {
+	label,
+	.field {
 		display: grid;
 		gap: 0.25rem;
 		font-size: 0.875rem;
 		color: var(--muted);
 	}
 
-	label :global(input) {
-		color: var(--text);
-	}
-
 	.hint {
-		font-size: 0.75rem;
+		font-size: 0.8rem;
 	}
 
 	.switch {

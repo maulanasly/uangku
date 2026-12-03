@@ -47,6 +47,15 @@ export function daysLeftInMonth(now = new Date()): number {
 	return left < 1 ? 1 : left;
 }
 
+/**
+ * Share of `month` that has elapsed by the end of today, or null when `month` is not
+ * the current month (pace only means something while the month is running).
+ */
+export function monthPace(month: Date, now = new Date()): number | null {
+	if (!isCurrentMonth(month, now)) return null;
+	return now.getDate() / daysInMonth(now);
+}
+
 /** Daily allowance for the rest of the month, as on the Flutter dashboard pacing card. */
 export function dailyAllowance(remaining: number, now = new Date()): number {
 	return remaining / daysLeftInMonth(now);

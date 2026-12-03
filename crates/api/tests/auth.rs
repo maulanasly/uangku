@@ -402,3 +402,76 @@ async fn rate_limiting_also_covers_registration() {
     .await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn forwarded_header_is_ignored_unless_the_proxy_is_trusted() {
+    let pool = uangku_api::db::connect("sqlite::memory:", 1).await.unwrap();
+    let app = uangku_api::app(uangku_api::AppState::new(pool), common::ORIGIN);
+    let body = || Some(json!({ "email": EMAIL, "password": "wrong password" }));
+
+    // Rotating spoofed addresses must not reset the limit.
+    for attempt in 1..=10 {
+        let ip = format!("198.51.100.{attempt}");
+        let sent = send_with_ip(
+            &app,
+            Method::POST,
+            "/api/auth/login",
+            body(),
+            None,
+            Some(&ip),
+        )
+        .await;
+        assert_eq!(sent.status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
+    }
+    let blocked = send_with_ip(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        body(),
+        None,
+        Some("198.51.100.99"),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn preferences_default_update_and_validate() {
+    let client = test_app().await;
+    let (status, me) = call(&client, Method::GET, "/api/auth/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["currency"], "$");
+    assert_eq!(me["theme"], "system");
+
+    let (status, me) = call(
+        &client,
+        Method::PATCH,
+        "/api/auth/me",
+        Some(json!({ "currency": "Rp", "theme": "dark" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["currency"], "Rp");
+    assert_eq!(me["theme"], "dark");
+
+    for bad in [
+        json!({ "currency": "BTC" }),
+        json!({ "theme": "sepia" }),
+        json!({ "email": "x@y.z" }),
+    ] {
+        let (status, _) = call(&client, Method::PATCH, "/api/auth/me", Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+
+    // Preferences belong to the account, not the session.
+    let other = sibling(&client, "other@example.com").await;
+    let (_, other_me) = call(&other, Method::GET, "/api/auth/me", None).await;
+    assert_eq!(other_me["currency"], "$");
+}
+
+#[tokio::test]
+async fn session_tokens_carry_256_bits() {
+    let client = test_app().await;
+    assert_eq!(client.token.len(), 64);
+    assert!(client.token.chars().all(|c| c.is_ascii_hexdigit()));
+}

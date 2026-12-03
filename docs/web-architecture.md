@@ -1,8 +1,7 @@
 # Uangku Web Architecture
 
-**Status:** Proposed  
-**Date:** 2026-12-03  
-**Scope:** Separate web application; existing Flutter mobile app remains supported
+**Status:** Describes the current build (updated 2026-12-04). Items still to build are marked.  
+**Scope:** Separate web application; the Flutter mobile app remains supported
 
 ## 1. Goals
 
@@ -53,8 +52,8 @@ Recommended choices:
 
 - SvelteKit
 - TypeScript
-- A small API client generated from an OpenAPI contract where practical
-- CSS framework or component system selected during implementation
+- A hand-written API client (`apps/web/src/lib/api.ts`); an OpenAPI contract is still open (WEB-005)
+- No CSS framework: plain CSS tokens taken from the Flutter theme, documented in `DESIGN.md`
 
 ### 4.2 Rust API
 
@@ -113,10 +112,12 @@ The application is multi-user.
   level, never by trusting a client-supplied id.
 - `SameSite=Lax`, JSON-only request bodies, and an explicit CORS origin are the CSRF baseline.
   A per-session CSRF token is required before the cookie is accepted from other origins.
-- Registration is open. Before a public launch, add email verification, rate limiting, and a
-  password reset flow (AGENTS: WEB-064, WEB-065).
+- Registration is open and rate limited. Before a public launch, add email verification and
+  password reset (backlog WEB-066, WEB-067).
+- Display preferences (currency symbol, theme) are columns on `users`, so they follow the
+  account across browsers (`PATCH /api/auth/me`).
 
-### 4.5 OCR service
+### 4.5 OCR service (not built)
 
 Receipt images are uploaded to the Rust API. The API selects the configured
 provider and stores only the result needed by the review flow unless the user
@@ -168,8 +169,10 @@ status.
 ## 6.1 Abuse protection
 
 - Registration and login share a per-client limit of 10 attempts per 5 minutes,
-  returned as `429` with `Retry-After`. The limiter is in-process (single API
-  instance), keyed by `X-Forwarded-For` when behind a proxy, otherwise the peer address.
+  returned as `429` with `Retry-After`. The limiter is in-process (single API instance).
+- Clients are keyed by peer address. `X-Forwarded-For` is read only when
+  `UANGKU_TRUST_PROXY=1`, which must be set behind a proxy that overwrites the header
+  (Caddy does); without the proxy, a client could spoof the header to dodge the limit.
 - Limits live in `crates/api/src/rate_limit.rs`; the same limiter is intended for the
   receipt upload endpoint.
 - A reverse proxy in front of the API should also enforce a coarse request rate and a
@@ -179,7 +182,7 @@ status.
 
 Two supported shapes, both single-VPS:
 
-**A. Embedded (recommended)** — one self-contained binary (see ADR-0004):
+**A. Embedded (recommended).** One self-contained binary (see ADR-0004):
 
 ```text
 Rust process (--features embed-web)
@@ -193,7 +196,7 @@ Rust process (--features embed-web)
 (cd crates/api && cargo build --release --features embed-web)
 ```
 
-**B. Caddy + reverse proxy** — when assets should be updated or cached independently:
+**B. Caddy serving files.** Use when assets should be updated or cached independently:
 
 ```text
 Caddy
@@ -225,15 +228,22 @@ a deployment/restore runbook.
 
 ## 8. Security baseline
 
-- No Gemini, OCR, database, or signing secrets in Svelte/browser bundles.
-- HTTPS-only production traffic.
-- Secure, HttpOnly, SameSite cookies if cookie sessions are used.
-- Request body and image-size limits.
-- MIME-type and image validation.
-- Rate limiting on authentication and OCR endpoints.
-- Parameterized SQL only.
-- Structured audit logging for destructive operations.
-- CORS restricted to the deployed web origin.
+In place:
+
+- Secure, HttpOnly, SameSite=Lax session cookies; only token digests are stored.
+- Argon2id password hashes; equal timing for unknown emails and wrong passwords.
+- Rate limiting on registration and login.
+- Parameterized SQL only (`QueryBuilder` binds; the two formatted queries use fixed fragments).
+- CORS restricted to one configured origin.
+- No provider secrets in the browser bundle (there are no providers yet).
+
+Required before the relevant feature or launch:
+
+- HTTPS-only production traffic (Caddy in `deploy/`).
+- Request body and image-size limits, MIME and image validation (receipt upload).
+- Rate limiting on the OCR endpoint.
+- Audit logging for destructive operations.
+- Email verification, password reset, and a CSRF token (WEB-066 to WEB-068).
 
 ## 9. Data migration
 
@@ -261,7 +271,6 @@ Before production launch, validate:
 
 ## 11. Open questions
 
-- Is the web app single-user or account-based at launch?
 - Should web and mobile share one synchronized account database?
 - Should receipt images be retained, and for how long?
 - Is OCR allowed to send receipt data to third-party providers?

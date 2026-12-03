@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { fromDateInput, toDateInput } from '#lib/format.js';
+	import { currency } from '#lib/currency.svelte.js';
+	import { formatMoney, fromDateInput, toDateInput } from '#lib/format.js';
 	import type { Category, Transaction, TransactionInput } from '#lib/types.js';
 
 	interface Props {
@@ -14,10 +15,7 @@
 	let { categories, initial, submitting = false, error = null, onsubmit, oncancel }: Props =
 		$props();
 
-	/**
-	 * Numeric fields use `number | null` state because `<input type="number">` coerces
-	 * `bind:value` to a number (and to `null` when emptied). Strings would break.
-	 */
+	/** `<input type="number">` binds numbers (null when empty), never strings. */
 	interface ItemDraft {
 		key: number;
 		name: string;
@@ -37,7 +35,7 @@
 		total: item?.total ?? null
 	});
 
-	// The form is keyed per transaction by the parent page, so reading `initial` once is intended.
+	// The parent keys this form per transaction, so reading `initial` once is intended.
 	/* svelte-ignore state_referenced_locally */
 	let date = $state(toDateInput(initial?.date ?? new Date().toISOString()));
 	/* svelte-ignore state_referenced_locally */
@@ -47,48 +45,48 @@
 	/* svelte-ignore state_referenced_locally */
 	let note = $state(initial?.note ?? '');
 	/* svelte-ignore state_referenced_locally */
-	let amount = $state<number | null>(initial?.amount ?? null);
+	let manualAmount = $state<number | null>(initial?.amount ?? null);
 	/* svelte-ignore state_referenced_locally */
 	let items = $state<ItemDraft[]>((initial?.items ?? []).map(toDraft));
 	let localError = $state<string | null>(null);
 
-	const itemsTotal = $derived(items.reduce((sum, i) => sum + (i.total ?? 0), 0));
+	const round = (value: number) => Math.round(value * 100) / 100;
+	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0), 0)));
+	// Like the Flutter app: with line items, the amount is their sum.
+	const amount = $derived(items.length > 0 ? itemsTotal : manualAmount);
 
 	function updateTotal(item: ItemDraft) {
 		if (item.unitPrice !== null && item.quantity !== null) {
-			item.total = Math.round(item.quantity * item.unitPrice * 100) / 100;
+			item.total = round(item.quantity * item.unitPrice);
 		}
 	}
-
-	const money = (value: number | null) =>
-		value === null ? '0' : String(Math.round(value * 100) / 100);
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		localError = null;
 
-		if (amount === null || !Number.isFinite(amount) || amount < 0) {
-			localError = 'Amount must be a non-negative number.';
-			return;
-		}
 		if (!category) {
 			localError = 'Choose a category.';
 			return;
 		}
-		for (const item of items) {
+		for (const [index, item] of items.entries()) {
+			const which = item.name.trim() || `Item ${index + 1}`;
 			if (!item.name.trim()) {
-				localError = 'Every item needs a name.';
-				return;
-			}
-			const total = item.total ?? 0;
-			if (total < 0) {
-				localError = `Item “${item.name}” needs a valid total.`;
+				localError = `Item ${index + 1} needs a name.`;
 				return;
 			}
 			if (item.quantity === null || item.quantity <= 0) {
-				localError = `Item “${item.name}” needs a quantity above zero.`;
+				localError = `${which} needs a quantity above zero.`;
 				return;
 			}
+			if (item.total === null || item.total < 0) {
+				localError = `${which} needs a total of zero or more.`;
+				return;
+			}
+		}
+		if (amount === null || !Number.isFinite(amount) || amount < 0) {
+			localError = 'Enter an amount of zero or more, or add items.';
+			return;
 		}
 
 		onsubmit({
@@ -110,82 +108,93 @@
 <form class="card" onsubmit={submit}>
 	<div class="grid">
 		<label>
-			Merchant
-			<input bind:value={merchant} placeholder="Where did you spend?" />
-		</label>
-		<label>
-			Date
-			<input type="date" bind:value={date} required />
-		</label>
-		<label>
 			Category
 			<select bind:value={category} required>
-				<option value="" disabled>Select a category</option>
+				<option value="" disabled>Choose a category</option>
 				{#each categories as c (c.id)}
 					<option value={c.id}>{c.name}</option>
 				{/each}
 			</select>
 		</label>
 		<label>
-			Amount
-			<input type="number" inputmode="decimal" step="any" min="0" bind:value={amount} required />
+			Date
+			<input type="date" bind:value={date} required />
 		</label>
+		<label>
+			Merchant
+			<input bind:value={merchant} placeholder="e.g. Indomaret" />
+		</label>
+		{#if items.length === 0}
+			<label>
+				Amount ({currency.symbol})
+				<input
+					type="number"
+					inputmode="decimal"
+					step="any"
+					min="0"
+					bind:value={manualAmount}
+					required
+				/>
+			</label>
+		{:else}
+			<div class="derived">
+				<span>Amount</span>
+				<strong class="money">{formatMoney(itemsTotal, currency.symbol)}</strong>
+				<span class="muted">Sum of {items.length} item{items.length === 1 ? '' : 's'}</span>
+			</div>
+		{/if}
 	</div>
 
-	<label class="note">
+	<label>
 		Note
 		<textarea rows="2" bind:value={note}></textarea>
 	</label>
 
 	<fieldset>
-		<legend>Items</legend>
+		<legend>Items (optional)</legend>
 		{#each items as item, index (item.key)}
 			<div class="item">
-				<input placeholder="Name" aria-label={`Item ${index + 1} name`} bind:value={item.name} />
-				<input
-					type="number"
-					step="any"
-					min="0"
-					placeholder="Qty"
-					aria-label={`Item ${index + 1} quantity`}
-					bind:value={item.quantity}
-					oninput={() => updateTotal(item)}
-				/>
-				<input
-					type="number"
-					step="any"
-					min="0"
-					placeholder="Unit price"
-					aria-label={`Item ${index + 1} unit price`}
-					bind:value={item.unitPrice}
-					oninput={() => updateTotal(item)}
-				/>
-				<input
-					type="number"
-					step="any"
-					min="0"
-					placeholder="Total"
-					aria-label={`Item ${index + 1} total`}
-					bind:value={item.total}
-				/>
+				<label class="name">
+					Item {index + 1}
+					<input bind:value={item.name} placeholder="e.g. Milk 1L" />
+				</label>
+				<label>
+					Qty
+					<input
+						type="number"
+						step="any"
+						min="0"
+						bind:value={item.quantity}
+						oninput={() => updateTotal(item)}
+					/>
+				</label>
+				<label>
+					Unit price
+					<input
+						type="number"
+						step="any"
+						min="0"
+						bind:value={item.unitPrice}
+						oninput={() => updateTotal(item)}
+					/>
+				</label>
+				<label>
+					Total
+					<input type="number" step="any" min="0" bind:value={item.total} />
+				</label>
 				<button
 					type="button"
-					class="danger"
+					class="danger remove"
 					aria-label={`Remove item ${index + 1}`}
 					onclick={() => (items = items.filter((i) => i.key !== item.key))}
 				>
-					✕
+					Remove
 				</button>
 			</div>
 		{/each}
-		<div class="item-actions">
-			<button type="button" onclick={() => (items = [...items, toDraft()])}>Add item</button>
-			{#if items.length > 0}
-				<button type="button" onclick={() => (amount = Number(money(itemsTotal)))}>
-					Use items total ({money(itemsTotal)})
-				</button>
-			{/if}
-		</div>
+		<button type="button" class="add" onclick={() => (items = [...items, toDraft()])}>
+			Add item
+		</button>
 	</fieldset>
 
 	{#if localError || error}
@@ -195,7 +204,7 @@
 	<div class="actions">
 		<button type="button" onclick={oncancel} disabled={submitting}>Cancel</button>
 		<button type="submit" class="primary" disabled={submitting}>
-			{submitting ? 'Saving…' : 'Save'}
+			{submitting ? 'Saving…' : 'Save transaction'}
 		</button>
 	</div>
 </form>
@@ -208,7 +217,7 @@
 
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(2, 1fr);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 0.75rem;
 	}
 
@@ -218,49 +227,65 @@
 		}
 	}
 
-	label {
+	label,
+	.derived {
 		display: grid;
 		gap: 0.25rem;
 		font-size: 0.875rem;
 		color: var(--muted);
+		align-content: start;
 	}
 
-	label :global(input),
-	label :global(select),
-	label :global(textarea) {
+	.derived strong {
+		font-size: 1.25rem;
 		color: var(--text);
+		min-height: 44px;
+		display: flex;
+		align-items: center;
 	}
 
 	fieldset {
 		border: 1px solid var(--border);
-		border-radius: 8px;
+		border-radius: var(--radius-input);
 		display: grid;
-		gap: 0.5rem;
+		gap: 0.75rem;
+		margin: 0;
+		min-width: 0;
+	}
+
+	legend {
+		font-weight: 600;
+		padding: 0 0.25rem;
 	}
 
 	.item {
 		display: grid;
-		grid-template-columns: 3fr 1fr 1.2fr 1.2fr auto;
-		gap: 0.4rem;
+		grid-template-columns: 3fr 1fr 1.3fr 1.3fr auto;
+		gap: 0.5rem;
+		align-items: end;
 	}
 
 	@media (max-width: 640px) {
 		.item {
-			grid-template-columns: 1fr 1fr;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			padding-bottom: 0.75rem;
+			border-bottom: 1px solid var(--border);
 		}
-		.item input:first-child {
+
+		.item .name,
+		.item .remove {
 			grid-column: 1 / -1;
 		}
 	}
 
-	.item-actions,
+	.add {
+		justify-self: start;
+	}
+
 	.actions {
 		display: flex;
 		gap: 0.5rem;
 		flex-wrap: wrap;
-	}
-
-	.actions {
 		justify-content: flex-end;
 	}
 </style>

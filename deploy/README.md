@@ -57,6 +57,10 @@ systemctl reload caddy
 Set `UANGKU_CORS_ORIGIN` only if the SPA is served from a different origin; same-origin
 deployments do not need it. Never set `UANGKU_SECURE_COOKIES=0` in production.
 
+The unit sets `UANGKU_TRUST_PROXY=1` because Caddy sits in front and overwrites
+`X-Forwarded-For`. If you expose the API without a proxy, remove that line: otherwise a
+client can send a fake header and bypass the login rate limit.
+
 ## 4. Backups
 
 `uangku-api --backup <dir> [keep]` writes a consistent snapshot with `VACUUM INTO`
@@ -75,7 +79,7 @@ sudo -u uangku UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
   /opt/uangku/uangku-api --backup /var/lib/uangku/backups 14
 ```
 
-Copy backups off the host (object storage or `rsync`) — a snapshot on the same disk does
+Copy backups off the host (object storage or `rsync`): a snapshot on the same disk does
 not survive disk loss.
 
 ## 5. Restore drill (run before launch and after major changes)
@@ -106,9 +110,9 @@ step above provides.
 
 ## 7. Monitoring
 
-- `GET /health` — process is up (use for external uptime checks).
-- `GET /ready` — database reachable (use for local systemd/alerting checks).
-- `journalctl -u uangku` — structured logs via `tracing`; set `RUST_LOG` to tune.
+- `GET /health`: process is up (use for external uptime checks).
+- `GET /ready`: database reachable (use for local systemd/alerting checks).
+- `journalctl -u uangku`: structured logs via `tracing`; set `RUST_LOG` to tune.
 - Disk: watch `/var/lib/uangku` (database, WAL, and snapshots live there) and the
   backup directory; a full disk stops writes.
 - Backup freshness: alert when the newest file in `/var/lib/uangku/backups` is older
@@ -118,4 +122,4 @@ step above provides.
 
 Rate limiting covers registration and login only. Email verification, password reset,
 and a CSRF token are not implemented; do not open registration to the public internet
-until those land (tracked in `docs/web-backlog.md`, WEB-064/065).
+until those land (tracked in `docs/web-backlog.md`, WEB-066 to WEB-068).

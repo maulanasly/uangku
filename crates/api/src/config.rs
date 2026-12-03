@@ -5,6 +5,10 @@ pub struct Config {
     pub database_url: String,
     pub bind: String,
     pub cors_origin: String,
+    /// Read the client address from `X-Forwarded-For`. Only safe behind a proxy
+    /// that overwrites the header; otherwise clients can spoof it.
+    pub trust_proxy: bool,
+    pub secure_cookies: bool,
 }
 
 impl Config {
@@ -15,6 +19,8 @@ impl Config {
             bind: env::var("UANGKU_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string()),
             cors_origin: env::var("UANGKU_CORS_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:5173".to_string()),
+            trust_proxy: env::var("UANGKU_TRUST_PROXY").as_deref() == Ok("1"),
+            secure_cookies: env::var("UANGKU_SECURE_COOKIES").as_deref() != Ok("0"),
         }
     }
 }

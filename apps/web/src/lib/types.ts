@@ -1,8 +1,12 @@
 export type TransactionType = 'expense' | 'income';
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 export interface User {
 	id: string;
 	email: string;
+	currency: string;
+	theme: ThemePreference;
 }
 
 export interface Category {

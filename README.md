@@ -81,14 +81,19 @@ All images are converted to JPEG before processing (HEIC from iOS gallery is han
 A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
 [`apps/web`](apps/web) backed by a Rust/SQLite API in [`crates/api`](crates/api).
 
-- **Multi-user** — Argon2id passwords, revocable session cookies, and per-account data isolation
+- **Multi-user:** Argon2id passwords, revocable session cookies, and per-account data isolation
   (every table is keyed by `user_id`).
-- **Dashboard** — monthly totals, budget progress, daily allowance, and category bars.
-- **Transactions** — item-based add/edit, search, filter, sort, and delete.
-- **Budgets** — a monthly limit per category, versioned by month so past months keep their
+- **Dashboard:** what is left to spend this month, a daily allowance, and budget bars with a
+  pace marker for today.
+- **Transactions:** item-based add/edit (the amount is the item total), search, filter, sort,
+  and delete.
+- **Budgets:** a monthly limit per category, versioned by month so past months keep their
   history; dashboard progress counts only budgeted categories.
-- **Analytics** — range presets, spending trend, previous-period comparison, category breakdown.
-- **Settings** — account sign-out and currency symbol.
+- **Analytics:** range presets, a daily or monthly spending chart, comparison with the
+  previous period, and a category breakdown.
+- **Settings:** currency symbol and light/dark theme, saved to the account.
+
+Visual direction lives in [`DESIGN.md`](DESIGN.md) and follows the Flutter Airy Blue theme.
 
 Login and registration are rate limited (10 attempts / 5 minutes per client), and
 `uangku-api --backup <dir> <keep>` writes retention-managed SQLite snapshots; see

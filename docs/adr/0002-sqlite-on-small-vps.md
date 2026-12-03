@@ -1,6 +1,6 @@
 # ADR-0002: Use SQLite on the Initial VPS
 
-- **Status:** Proposed
+- **Status:** Accepted (WAL, foreign keys, busy timeout, and backups are in place; the 2 GB / 2 CPU fit has not been measured, see WEB-063)
 - **Date:** 2026-12-03
 
 ## Context

@@ -11,7 +11,6 @@ use axum::{
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
-use uuid::Uuid;
 
 use crate::{AppState, error::AppError};
 
@@ -83,11 +82,11 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Session tokens are 256 bits of randomness, so a SHA-256 digest is sufficient
-/// for storage; only the hash is persisted, never the token itself.
+/// 256 random bits, so storing only a SHA-256 digest is enough.
 fn new_token() -> String {
-    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    token
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("operating system RNG is available");
+    hex::encode(bytes)
 }
 
 pub fn hash_token(token: &str) -> String {
@@ -115,7 +114,11 @@ pub struct NewSession {
     pub cookie: String,
 }
 
-pub async fn create_session(pool: &SqlitePool, user_id: &str) -> Result<NewSession, sqlx::Error> {
+pub async fn create_session(
+    pool: &SqlitePool,
+    user_id: &str,
+    secure_cookie: bool,
+) -> Result<NewSession, sqlx::Error> {
     let token = new_token();
     let now = Utc::now();
     let expires = now + Duration::days(SESSION_DAYS);
@@ -132,11 +135,7 @@ pub async fn create_session(pool: &SqlitePool, user_id: &str) -> Result<NewSessi
     let cookie = format!(
         "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={};{}",
         SESSION_DAYS * 24 * 60 * 60,
-        if std::env::var("UANGKU_SECURE_COOKIES").as_deref() == Ok("0") {
-            ""
-        } else {
-            " Secure"
-        }
+        if secure_cookie { " Secure" } else { "" }
     );
     Ok(NewSession { token, cookie })
 }

@@ -19,6 +19,7 @@ Environment:
   UANGKU_BIND           127.0.0.1:8080
   UANGKU_CORS_ORIGIN    http://localhost:5173
   UANGKU_SECURE_COOKIES set to 0 to omit Secure from the session cookie (plain HTTP)
+  UANGKU_TRUST_PROXY    set to 1 behind a proxy that overwrites X-Forwarded-For
   RUST_LOG              uangku_api=info,tower_http=info";
 
 #[tokio::main]
@@ -60,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let pool = db::connect(&config.database_url, 5).await?;
-    let app = uangku_api::app(AppState::new(pool), &config.cors_origin);
+    let app = uangku_api::app(AppState::from_config(pool, &config), &config.cors_origin);
 
     let listener = TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "uangku-api listening");

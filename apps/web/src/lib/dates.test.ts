@@ -6,6 +6,7 @@ import {
 	daysLeftInMonth,
 	isoDay,
 	isCurrentMonth,
+	monthPace,
 	monthRange,
 	percentChange,
 	presetRange,
@@ -67,5 +68,14 @@ describe('axisLabel', () => {
 		expect(axisLabel('2026-12-03', true)).toBe('12/3');
 		expect(axisLabel('2026-03-01', true)).toBe('3/1');
 		expect(axisLabel('2026-03', false)).toMatch(/Mar/);
+	});
+});
+
+describe('monthPace', () => {
+	it('is the elapsed share of the current month and null for other months', () => {
+		const now = new Date(2026, 11, 3);
+		expect(monthPace(new Date(2026, 11, 1), now)).toBeCloseTo(3 / 31);
+		expect(monthPace(new Date(2026, 10, 1), now)).toBeNull();
+		expect(monthPace(new Date(2026, 11, 1), new Date(2026, 11, 31))).toBe(1);
 	});
 });

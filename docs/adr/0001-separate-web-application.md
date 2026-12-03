@@ -1,6 +1,6 @@
 # ADR-0001: Build a Separate Svelte/Rust Web Application
 
-- **Status:** Proposed
+- **Status:** Accepted (implemented in `apps/web` and `crates/api`)
 - **Date:** 2026-12-03
 - **Owners:** Uangku maintainers
 

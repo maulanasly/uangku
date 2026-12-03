@@ -160,16 +160,6 @@ async fn remove(
     let month = month_of(&query)?;
     category_name(&state, &user.id, &category_id).await?;
 
-    let existing: Option<f64> = sqlx::query_scalar(
-        "SELECT monthly_limit FROM budgets \
-         WHERE user_id = ? AND category_id = ? AND effective_month = ?",
-    )
-    .bind(&user.id)
-    .bind(&category_id)
-    .bind(&month)
-    .fetch_optional(&state.pool)
-    .await?;
-
     // Nothing in force for this month means nothing to remove.
     let in_force = sqlx::query_as::<_, Budget>(AssertSqlSafe(SELECT.to_string()))
         .bind(&user.id)
@@ -195,6 +185,5 @@ async fn remove(
     .execute(&state.pool)
     .await?;
 
-    let _ = existing;
     Ok(StatusCode::NO_CONTENT)
 }
