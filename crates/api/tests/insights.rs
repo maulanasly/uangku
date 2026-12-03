@@ -1,0 +1,275 @@
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uangku_api::{AppState, db};
+
+async fn test_app() -> Router {
+    let pool = db::connect("sqlite::memory:", 1).await.expect("db");
+    uangku_api::app(AppState { pool }, "http://localhost:5173")
+}
+
+async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, json)
+}
+
+async fn add(app: &Router, date: &str, amount: f64, category: &str, kind: &str) -> StatusCode {
+    let (status, _) = call(
+        app,
+        Method::POST,
+        "/api/transactions",
+        Some(json!({
+            "date": date,
+            "amount": amount,
+            "category": category,
+            "merchant": "M",
+            "note": "",
+            "type": kind,
+            "items": [],
+        })),
+    )
+    .await;
+    status
+}
+
+#[tokio::test]
+async fn budget_upsert_is_idempotent_per_category() {
+    let app = test_app().await;
+
+    let (status, created) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_food",
+        Some(json!({ "monthlyLimit": 250 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["categoryId"], "cat_food");
+    assert_eq!(created["categoryName"], "Food & Dining");
+    assert_eq!(created["monthlyLimit"], 250.0);
+
+    let (status, updated) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_food",
+        Some(json!({ "monthlyLimit": 300 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["monthlyLimit"], 300.0);
+    assert_eq!(updated["id"], created["id"], "upsert keeps the same row");
+
+    let (_, list) = call(&app, Method::GET, "/api/budgets", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    let (status, _) = call(&app, Method::DELETE, "/api/budgets/cat_food", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, Method::DELETE, "/api/budgets/cat_food", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn budget_rejects_unknown_category_and_bad_limit() {
+    let app = test_app().await;
+
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/nope",
+        Some(json!({ "monthlyLimit": 10 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "validation");
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_food",
+        Some(json!({ "monthlyLimit": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "zero is a valid limit");
+
+    for bad in [-5.0, -0.01] {
+        let (status, _) = call(
+            &app,
+            Method::PUT,
+            "/api/budgets/cat_food",
+            Some(json!({ "monthlyLimit": bad })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_food",
+        Some(json!({ "limit": 5 })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unknown fields rejected"
+    );
+}
+
+#[tokio::test]
+async fn spending_buckets_by_day_with_zero_filled_gaps() {
+    let app = test_app().await;
+    // Inclusive end day, an income row, and a row outside the range.
+    assert_eq!(
+        add(&app, "2026-12-01T10:00:00Z", 10.0, "cat_food", "expense").await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        add(
+            &app,
+            "2026-12-01T20:00:00Z",
+            5.0,
+            "cat_transport",
+            "expense"
+        )
+        .await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        add(&app, "2026-12-03T23:59:59.999Z", 2.5, "cat_food", "expense").await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        add(&app, "2026-12-03T12:00:00Z", 100.0, "cat_salary", "income").await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        add(&app, "2026-12-04T00:00:00Z", 50.0, "cat_food", "expense").await,
+        StatusCode::CREATED
+    );
+
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/api/analytics/spending?from=2026-12-01&to=2026-12-03",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["isDaily"], true);
+    assert_eq!(body["total"], 17.5);
+    let points = body["points"].as_array().unwrap();
+    assert_eq!(points.len(), 3);
+    assert_eq!(points[0]["key"], "2026-12-01");
+    assert_eq!(points[0]["amount"], 15.0);
+    assert_eq!(points[1]["key"], "2026-12-02");
+    assert_eq!(points[1]["amount"], 0.0);
+    assert_eq!(points[2]["amount"], 2.5);
+
+    let categories = body["categories"].as_array().unwrap();
+    assert_eq!(categories.len(), 2);
+    assert_eq!(categories[0]["category"], "cat_food");
+    assert_eq!(categories[0]["name"], "Food & Dining");
+    assert_eq!(categories[0]["amount"], 12.5);
+    assert_eq!(categories[1]["name"], "Transportation");
+}
+
+#[tokio::test]
+async fn spending_uses_monthly_buckets_for_long_ranges() {
+    let app = test_app().await;
+    add(&app, "2026-01-15T10:00:00Z", 10.0, "cat_food", "expense").await;
+    add(&app, "2026-03-01T10:00:00Z", 20.0, "cat_food", "expense").await;
+    add(&app, "2026-03-31T10:00:00Z", 5.0, "cat_food", "expense").await;
+
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/api/analytics/spending?from=2026-01-01&to=2026-12-31",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["isDaily"], false);
+    let points = body["points"].as_array().unwrap();
+    assert_eq!(points.len(), 12);
+    assert_eq!(points[0], json!({ "key": "2026-01", "amount": 10.0 }));
+    assert_eq!(points[1], json!({ "key": "2026-02", "amount": 0.0 }));
+    assert_eq!(points[2], json!({ "key": "2026-03", "amount": 25.0 }));
+    assert_eq!(body["total"], 35.0);
+}
+
+#[tokio::test]
+async fn spending_compares_with_the_preceding_period() {
+    let app = test_app().await;
+    add(&app, "2026-12-02T10:00:00Z", 60.0, "cat_food", "expense").await;
+    add(&app, "2026-11-25T10:00:00Z", 40.0, "cat_food", "expense").await;
+    add(&app, "2026-10-10T10:00:00Z", 25.0, "cat_food", "expense").await;
+    add(&app, "2026-10-01T10:00:00Z", 999.0, "cat_food", "expense").await;
+
+    // Current window 2026-11-04..2026-12-03 (30 days); the preceding window is
+    // 2026-10-05..2026-11-03, so only the 25 on 2026-10-10 counts there.
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/api/analytics/spending?from=2026-11-04&to=2026-12-03",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 100.0);
+    assert_eq!(body["previousTotal"], 25.0);
+
+    // Narrow window 2026-11-29..12-03 (5 days): the preceding window is
+    // 2026-11-24..2026-11-28, which contains only the 40 spent on 2026-11-25.
+    let (_, body) = call(
+        &app,
+        Method::GET,
+        "/api/analytics/spending?from=2026-11-29&to=2026-12-03",
+        None,
+    )
+    .await;
+    assert_eq!(body["total"], 60.0);
+    assert_eq!(body["previousTotal"], 40.0);
+}
+
+#[tokio::test]
+async fn spending_rejects_invalid_ranges() {
+    let app = test_app().await;
+    for query in [
+        "/api/analytics/spending",
+        "/api/analytics/spending?from=2026-01-01",
+        "/api/analytics/spending?from=2026-13-01&to=2026-12-31",
+        "/api/analytics/spending?from=2026-12-05&to=2026-12-01",
+        "/api/analytics/spending?from=01/12/2026&to=2026-12-31",
+    ] {
+        let (status, _) = call(&app, Method::GET, query, None).await;
+        assert!(
+            status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::BAD_REQUEST,
+            "{query} returned {status}"
+        );
+    }
+}

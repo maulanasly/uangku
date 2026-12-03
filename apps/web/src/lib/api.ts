@@ -1,9 +1,11 @@
 import type {
+	Budget,
 	Category,
+	Spending,
 	Transaction,
 	TransactionInput,
 	TransactionQuery
-} from './types';
+} from './types.js';
 
 export class ApiError extends Error {
 	constructor(
@@ -18,7 +20,7 @@ export class ApiError extends Error {
 
 type Fetch = typeof fetch;
 
-export function buildQuery(params: TransactionQuery): string {
+export function buildQuery(params: Record<string, string | number | undefined | null>): string {
 	const search = new URLSearchParams();
 	for (const [key, value] of Object.entries(params)) {
 		if (value === undefined || value === null || value === '') continue;
@@ -61,7 +63,7 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 			request<void>('DELETE', `/api/categories/${encodeURIComponent(id)}`),
 
 		listTransactions: (query: TransactionQuery = {}) =>
-			request<Transaction[]>('GET', `/api/transactions${buildQuery(query)}`),
+			request<Transaction[]>('GET', `/api/transactions${buildQuery({ ...query })}`),
 		getTransaction: (id: string) =>
 			request<Transaction>('GET', `/api/transactions/${encodeURIComponent(id)}`),
 		createTransaction: (input: TransactionInput) =>
@@ -69,7 +71,16 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		updateTransaction: (id: string, input: Partial<TransactionInput>) =>
 			request<Transaction>('PATCH', `/api/transactions/${encodeURIComponent(id)}`, input),
 		deleteTransaction: (id: string) =>
-			request<void>('DELETE', `/api/transactions/${encodeURIComponent(id)}`)
+			request<void>('DELETE', `/api/transactions/${encodeURIComponent(id)}`),
+
+		listBudgets: () => request<Budget[]>('GET', '/api/budgets'),
+		setBudget: (categoryId: string, monthlyLimit: number) =>
+			request<Budget>('PUT', `/api/budgets/${encodeURIComponent(categoryId)}`, { monthlyLimit }),
+		deleteBudget: (categoryId: string) =>
+			request<void>('DELETE', `/api/budgets/${encodeURIComponent(categoryId)}`),
+
+		spending: (from: string, to: string) =>
+			request<Spending>('GET', `/api/analytics/spending${buildQuery({ from, to })}`)
 	};
 }
 

@@ -1,3 +1,5 @@
+mod analytics;
+mod budgets;
 mod categories;
 mod health;
 mod transactions;
@@ -14,6 +16,8 @@ pub fn router() -> Router<AppState> {
             "/api",
             Router::new()
                 .merge(categories::router())
-                .merge(transactions::router()),
+                .merge(transactions::router())
+                .merge(budgets::router())
+                .merge(analytics::router()),
         )
 }

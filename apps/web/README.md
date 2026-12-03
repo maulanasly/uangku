@@ -34,4 +34,8 @@ npm run build   # static SPA into build/ (adapter-static, fallback index.html)
 - Production: serve `build/` from Caddy/Nginx with an SPA fallback to `index.html`
   and reverse-proxy `/api` to the Rust process, so the browser stays same-origin.
 - `formatMoney` mirrors the Flutter compact formatter; its tests mirror `test/money_format_test.dart`.
-- The currency symbol is fixed to `$` in iteration 1 (settings come later).
+- Pages: `/dashboard` (month navigation, budgets, pacing), `/transactions` (+ add/edit),
+  `/analytics` (range presets, trend, category breakdown), `/budgets`, `/categories`, `/settings`.
+- The currency symbol is a browser-local preference (`localStorage`, key `uangku.currency`),
+  chosen in `/settings`; supported symbols match `PreferencesService.supportedSymbols`.
+- Money display is the only place the symbol is applied; amounts are plain numbers end to end.
