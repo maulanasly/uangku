@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    auth::AuthUser,
     error::{AppError, AppResult},
 };
 
@@ -49,23 +50,30 @@ fn clean(value: &str, field: &str) -> AppResult<String> {
     Ok(value.to_string())
 }
 
-async fn fetch(pool: &sqlx::SqlitePool, id: &str) -> AppResult<Category> {
-    sqlx::query_as::<_, Category>("SELECT id, name, icon FROM categories WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(AppError::NotFound("category"))
+async fn fetch(pool: &sqlx::SqlitePool, user_id: &str, id: &str) -> AppResult<Category> {
+    sqlx::query_as::<_, Category>(
+        "SELECT id, name, icon FROM categories WHERE user_id = ? AND id = ?",
+    )
+    .bind(user_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::NotFound("category"))
 }
 
-async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<Category>>> {
-    let rows = sqlx::query_as::<_, Category>("SELECT id, name, icon FROM categories ORDER BY name")
-        .fetch_all(&state.pool)
-        .await?;
+async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Category>>> {
+    let rows = sqlx::query_as::<_, Category>(
+        "SELECT id, name, icon FROM categories WHERE user_id = ? ORDER BY name",
+    )
+    .bind(&user.id)
+    .fetch_all(&state.pool)
+    .await?;
     Ok(Json(rows))
 }
 
 async fn create(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(body): Json<NewCategory>,
 ) -> AppResult<(StatusCode, Json<Category>)> {
     let id = match body.id {
@@ -75,7 +83,8 @@ async fn create(
     let name = clean(&body.name, "name")?;
     let icon = clean(&body.icon, "icon")?;
 
-    sqlx::query("INSERT INTO categories (id, name, icon) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO categories (user_id, id, name, icon) VALUES (?, ?, ?, ?)")
+        .bind(&user.id)
         .bind(&id)
         .bind(&name)
         .bind(&icon)
@@ -87,10 +96,11 @@ async fn create(
 
 async fn update(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<String>,
     Json(body): Json<CategoryPatch>,
 ) -> AppResult<Json<Category>> {
-    let mut current = fetch(&state.pool, &id).await?;
+    let mut current = fetch(&state.pool, &user.id, &id).await?;
     if let Some(name) = body.name {
         current.name = clean(&name, "name")?;
     }
@@ -98,9 +108,10 @@ async fn update(
         current.icon = clean(&icon, "icon")?;
     }
 
-    sqlx::query("UPDATE categories SET name = ?, icon = ? WHERE id = ?")
+    sqlx::query("UPDATE categories SET name = ?, icon = ? WHERE user_id = ? AND id = ?")
         .bind(&current.name)
         .bind(&current.icon)
+        .bind(&user.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;
@@ -108,8 +119,13 @@ async fn update(
     Ok(Json(current))
 }
 
-async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<StatusCode> {
-    let result = sqlx::query("DELETE FROM categories WHERE id = ?")
+async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    let result = sqlx::query("DELETE FROM categories WHERE user_id = ? AND id = ?")
+        .bind(&user.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;

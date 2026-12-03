@@ -14,12 +14,16 @@
 	let { categories, initial, submitting = false, error = null, onsubmit, oncancel }: Props =
 		$props();
 
+	/**
+	 * Numeric fields use `number | null` state because `<input type="number">` coerces
+	 * `bind:value` to a number (and to `null` when emptied). Strings would break.
+	 */
 	interface ItemDraft {
 		key: number;
 		name: string;
-		quantity: string;
-		unitPrice: string;
-		total: string;
+		quantity: number | null;
+		unitPrice: number | null;
+		total: number | null;
 	}
 
 	let nextKey = 0;
@@ -28,9 +32,9 @@
 	): ItemDraft => ({
 		key: nextKey++,
 		name: item?.name ?? '',
-		quantity: String(item?.quantity ?? 1),
-		unitPrice: item?.unitPrice != null ? String(item.unitPrice) : '',
-		total: item?.total != null ? String(item.total) : ''
+		quantity: item?.quantity ?? 1,
+		unitPrice: item?.unitPrice ?? null,
+		total: item?.total ?? null
 	});
 
 	// The form is keyed per transaction by the parent page, so reading `initial` once is intended.
@@ -43,27 +47,27 @@
 	/* svelte-ignore state_referenced_locally */
 	let note = $state(initial?.note ?? '');
 	/* svelte-ignore state_referenced_locally */
-	let amount = $state(initial ? String(initial.amount) : '');
+	let amount = $state<number | null>(initial?.amount ?? null);
 	/* svelte-ignore state_referenced_locally */
 	let items = $state<ItemDraft[]>((initial?.items ?? []).map(toDraft));
 	let localError = $state<string | null>(null);
 
-	const itemsTotal = $derived(items.reduce((sum, i) => sum + (Number(i.total) || 0), 0));
+	const itemsTotal = $derived(items.reduce((sum, i) => sum + (i.total ?? 0), 0));
 
 	function updateTotal(item: ItemDraft) {
-		const quantity = Number(item.quantity);
-		const price = Number(item.unitPrice);
-		if (item.unitPrice !== '' && Number.isFinite(quantity) && Number.isFinite(price)) {
-			item.total = String(Math.round(quantity * price * 100) / 100);
+		if (item.unitPrice !== null && item.quantity !== null) {
+			item.total = Math.round(item.quantity * item.unitPrice * 100) / 100;
 		}
 	}
+
+	const money = (value: number | null) =>
+		value === null ? '0' : String(Math.round(value * 100) / 100);
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		localError = null;
 
-		const parsedAmount = Number(amount);
-		if (amount.trim() === '' || !Number.isFinite(parsedAmount) || parsedAmount < 0) {
+		if (amount === null || !Number.isFinite(amount) || amount < 0) {
 			localError = 'Amount must be a non-negative number.';
 			return;
 		}
@@ -76,13 +80,12 @@
 				localError = 'Every item needs a name.';
 				return;
 			}
-			const total = Number(item.total);
-			const quantity = Number(item.quantity);
-			if (item.total.trim() === '' || !Number.isFinite(total) || total < 0) {
+			const total = item.total ?? 0;
+			if (total < 0) {
 				localError = `Item “${item.name}” needs a valid total.`;
 				return;
 			}
-			if (!Number.isFinite(quantity) || quantity <= 0) {
+			if (item.quantity === null || item.quantity <= 0) {
 				localError = `Item “${item.name}” needs a quantity above zero.`;
 				return;
 			}
@@ -90,15 +93,15 @@
 
 		onsubmit({
 			date: fromDateInput(date),
-			amount: parsedAmount,
+			amount,
 			category,
 			merchant: merchant.trim(),
 			note: note.trim(),
 			items: items.map((i) => ({
 				name: i.name.trim(),
-				quantity: Number(i.quantity),
-				unitPrice: i.unitPrice.trim() === '' ? null : Number(i.unitPrice),
-				total: Number(i.total)
+				quantity: i.quantity ?? 1,
+				unitPrice: i.unitPrice,
+				total: i.total ?? 0
 			}))
 		});
 	}
@@ -178,8 +181,8 @@
 		<div class="item-actions">
 			<button type="button" onclick={() => (items = [...items, toDraft()])}>Add item</button>
 			{#if items.length > 0}
-				<button type="button" onclick={() => (amount = String(Math.round(itemsTotal * 100) / 100))}>
-					Use items total ({itemsTotal})
+				<button type="button" onclick={() => (amount = Number(money(itemsTotal)))}>
+					Use items total ({money(itemsTotal)})
 				</button>
 			{/if}
 		</div>

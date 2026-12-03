@@ -1,43 +1,6 @@
-use axum::{
-    Router,
-    body::Body,
-    http::{Method, Request, StatusCode, header},
-};
-use http_body_util::BodyExt;
-use serde_json::{Value, json};
-use tower::ServiceExt;
-use uangku_api::{AppState, db};
+mod common;
 
-async fn test_app() -> Router {
-    let pool = db::connect("sqlite::memory:", 1).await.expect("db");
-    uangku_api::app(AppState { pool }, "http://localhost:5173")
-}
-
-async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let mut builder = Request::builder().method(method).uri(uri);
-    let body = match body {
-        Some(value) => {
-            builder = builder.header(header::CONTENT_TYPE, "application/json");
-            Body::from(value.to_string())
-        }
-        None => Body::empty(),
-    };
-    let response = app
-        .clone()
-        .oneshot(builder.body(body).unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let json = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-    };
-    (status, json)
-}
-
-async fn add(app: &Router, date: &str, amount: f64, category: &str, kind: &str) -> StatusCode {
+async fn add(app: &Authed, date: &str, amount: f64, category: &str, kind: &str) -> StatusCode {
     let (status, _) = call(
         app,
         Method::POST,
@@ -55,6 +18,10 @@ async fn add(app: &Router, date: &str, amount: f64, category: &str, kind: &str) 
     .await;
     status
 }
+
+use axum::http::{Method, StatusCode};
+use common::{Authed, call, test_app};
+use serde_json::json;
 
 #[tokio::test]
 async fn budget_upsert_is_idempotent_per_category() {

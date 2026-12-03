@@ -12,9 +12,14 @@ Iteration 2: budgets (015 UI + `/api/budgets`), dashboard (021), analytics range
 breakdowns (042, 043 partially — no top-items or budget-line overlay yet), currency setting (023).
 `/api/analytics/spending` mirrors the Flutter daily/monthly bucketing rule and previous-period delta.
 
+Iteration 3: multi-user accounts — Argon2id passwords, revocable session cookies, `auth/*`
+endpoints, per-user data isolation across every table and query, login/register/logout UI with a
+route guard.
+
 Not done: WEB-005 (OpenAPI contract), theme preference, item price history (044),
-everything from WEB-030 onward (CSV migration), and all operations items (060–065: deployment,
-backups, monitoring, rate limiting) — the API still has no authentication.
+everything from WEB-030 onward (CSV migration), and the remaining operations items (060–065: deployment,
+backups, monitoring, rate limiting, email verification, password reset). Accounts exist, but public
+registration, rate limiting, and CSRF tokens still need to land before exposure to the internet.
 
 Known follow-ups: transaction totals are not cross-checked against item totals; money is stored as
 `REAL` (see `crates/api/README.md`); analytics has no per-item breakdown; the web UI has no barcode

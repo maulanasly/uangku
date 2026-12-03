@@ -1,0 +1,208 @@
+use std::fmt;
+
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+};
+use axum::{
+    extract::FromRequestParts,
+    http::{header, request::Parts},
+};
+use chrono::{Duration, Utc};
+use sha2::{Digest, Sha256};
+use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
+
+use crate::{AppState, error::AppError};
+
+/// Default category ids, matching the Flutter app's seeded categories.
+pub const DEFAULT_CATEGORIES: [(&str, &str, &str); 3] = [
+    ("cat_food", "Food & Dining", "restaurant"),
+    ("cat_transport", "Transportation", "directions_car"),
+    ("cat_salary", "Salary", "payments"),
+];
+
+const SESSION_COOKIE: &str = "uangku_session";
+const SESSION_DAYS: i64 = 30;
+pub const MIN_PASSWORD_LEN: usize = 10;
+const MAX_PASSWORD_LEN: usize = 256;
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub id: String,
+    pub email: String,
+}
+
+impl fmt::Display for AuthUser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.email)
+    }
+}
+
+pub fn normalize_email(email: &str) -> Result<String, AppError> {
+    let email = email.trim().to_lowercase();
+    let valid = email.len() >= 3
+        && email.len() <= 254
+        && email.matches('@').count() == 1
+        && !email.starts_with('@')
+        && !email.ends_with('@')
+        && !email.contains(' ')
+        && email.split('@').nth(1).is_some_and(|d| d.contains('.'));
+    if !valid {
+        return Err(AppError::validation("email is not valid"));
+    }
+    Ok(email)
+}
+
+pub fn check_password(password: &str) -> Result<(), AppError> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(AppError::validation(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    if password.len() > MAX_PASSWORD_LEN {
+        return Err(AppError::validation("password is too long"));
+    }
+    Ok(())
+}
+
+pub fn hash_password(password: &str) -> Result<String, AppError> {
+    Argon2::default()
+        .hash_password(password.as_bytes())
+        .map(|hash| hash.to_string())
+        .map_err(|err| AppError::Internal(anyhow::anyhow!("password hashing failed: {err}")))
+}
+
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    PasswordHash::new(stored)
+        .map(|parsed| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok()
+        })
+        .unwrap_or(false)
+}
+
+/// Session tokens are 256 bits of randomness, so a SHA-256 digest is sufficient
+/// for storage; only the hash is persisted, never the token itself.
+fn new_token() -> String {
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    token
+}
+
+pub fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+pub async fn seed_categories(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+) -> Result<(), sqlx::Error> {
+    for (id, name, icon) in DEFAULT_CATEGORIES {
+        sqlx::query("INSERT INTO categories (user_id, id, name, icon) VALUES (?, ?, ?, ?)")
+            .bind(user_id)
+            .bind(id)
+            .bind(name)
+            .bind(icon)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+pub struct NewSession {
+    pub token: String,
+    pub cookie: String,
+}
+
+pub async fn create_session(pool: &SqlitePool, user_id: &str) -> Result<NewSession, sqlx::Error> {
+    let token = new_token();
+    let now = Utc::now();
+    let expires = now + Duration::days(SESSION_DAYS);
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(hash_token(&token))
+    .bind(user_id)
+    .bind(now.to_rfc3339())
+    .bind(expires.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    let cookie = format!(
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={};{}",
+        SESSION_DAYS * 24 * 60 * 60,
+        if std::env::var("UANGKU_SECURE_COOKIES").as_deref() == Ok("0") {
+            ""
+        } else {
+            " Secure"
+        }
+    );
+    Ok(NewSession { token, cookie })
+}
+
+pub async fn delete_session(pool: &SqlitePool, token: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(hash_token(token))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub fn clear_cookie() -> String {
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+}
+
+/// Extracts a bearer token from `Authorization` or the session cookie.
+pub fn token_from_parts(parts: &Parts) -> Option<String> {
+    if let Some(value) = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        let token = value.trim();
+        if !token.is_empty() {
+            return Some(token.to_string());
+        }
+    }
+
+    parts
+        .headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().strip_prefix(&format!("{SESSION_COOKIE}=")))
+        .next()
+        .map(str::to_string)
+}
+
+pub async fn user_for_token(pool: &SqlitePool, token: &str) -> Option<AuthUser> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = ? AND s.expires_at > ?",
+    )
+    .bind(hash_token(token))
+    .bind(Utc::now().to_rfc3339())
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .map(|(id, email)| AuthUser { id, email })
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = token_from_parts(parts)
+            .ok_or_else(|| AppError::Unauthorized("authentication required".into()))?;
+        user_for_token(&state.pool, &token)
+            .await
+            .ok_or_else(|| AppError::Unauthorized("session is invalid or expired".into()))
+    }
+}
