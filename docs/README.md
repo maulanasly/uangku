@@ -1,0 +1,21 @@
+# Uangku Web Architecture Documentation
+
+This directory documents the planned separate web application for Uangku.
+
+The existing Flutter application remains the mobile/native client. The web
+application is planned as a SvelteKit frontend backed by a Rust API and SQLite
+on a small VPS.
+
+## Documents
+
+- [Architecture](web-architecture.md)
+- [Timeline](web-timeline.md)
+- [Backlog](web-backlog.md)
+- [ADR-0001: Separate web application](adr/0001-separate-web-application.md)
+- [ADR-0002: SQLite on a small VPS](adr/0002-sqlite-on-small-vps.md)
+- [ADR-0003: Server-side OCR and secrets](adr/0003-server-side-ocr-and-secrets.md)
+
+## Document status
+
+These documents are planning artifacts, not implementation specifications.
+Decisions marked `Proposed` must be validated before production launch.
