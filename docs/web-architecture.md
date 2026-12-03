@@ -1,0 +1,217 @@
+# Uangku Web Architecture
+
+**Status:** Proposed  
+**Date:** 2026-12-03  
+**Scope:** Separate web application; existing Flutter mobile app remains supported
+
+## 1. Goals
+
+- Provide a responsive browser experience for Uangku.
+- Preserve the existing transaction, line-item, budget, shopping-list, receipt,
+  analytics, and CSV behavior.
+- Keep deployment compatible with a VPS with 2 GB RAM and 2 CPU cores.
+- Keep provider secrets out of browser JavaScript.
+- Allow a future migration from SQLite to PostgreSQL without rewriting the
+  frontend.
+
+## 2. Non-goals for the first release
+
+- Replacing the Flutter mobile application.
+- Real-time collaboration.
+- Multi-region deployment.
+- Horizontal scaling across multiple API instances.
+- Full offline synchronization between mobile and web.
+- Sharing Dart UI code with the web application.
+
+## 3. System context
+
+```text
+Browser
+  └── SvelteKit web application
+        └── Rust HTTP API
+              ├── SQLite database
+              ├── Receipt/OCR providers
+              └── Authentication/session storage
+```
+
+The browser must communicate with the application through the Rust API. It
+must not connect directly to SQLite or third-party OCR services.
+
+## 4. Components
+
+### 4.1 SvelteKit frontend
+
+Responsibilities:
+
+- Routing and responsive UI.
+- Form validation and user feedback.
+- API client and session handling.
+- Dashboard, transactions, analytics, lists, settings, and scanner flows.
+- Client-side presentation calculations only.
+
+Recommended choices:
+
+- SvelteKit
+- TypeScript
+- A small API client generated from an OpenAPI contract where practical
+- CSS framework or component system selected during implementation
+
+### 4.2 Rust API
+
+Responsibilities:
+
+- HTTP routing and authentication.
+- Request validation and authorization.
+- Transactional writes.
+- Domain rules and analytics queries.
+- CSV import/export.
+- Receipt upload and OCR orchestration.
+- Error mapping and structured logging.
+
+Recommended choices:
+
+- Axum
+- SQLx
+- Serde
+- `tracing`
+- `tower-http`
+- `argon2` or an external identity provider if accounts are introduced
+
+The API should expose repositories/services rather than allowing handlers to
+contain SQL and business rules directly.
+
+### 4.3 SQLite
+
+SQLite is the initial production database because the expected workload is
+small and the VPS is resource constrained.
+
+Required configuration:
+
+- WAL journaling
+- Foreign keys enabled
+- Busy timeout configured
+- Explicit migrations
+- A single application writer process
+- Backups before migrations and on a regular schedule
+
+The SQLite file should live outside the application source tree, for example:
+
+```text
+/var/lib/uangku/uangku.sqlite
+```
+
+### 4.4 OCR service
+
+Receipt images are uploaded to the Rust API. The API selects the configured
+provider and stores only the result needed by the review flow unless the user
+explicitly chooses to retain the image.
+
+Provider credentials are server-only environment variables.
+
+## 5. Domain model
+
+The initial web schema mirrors the Drift schema in
+`lib/data/database/tables.dart`:
+
+- `categories`
+- `transactions`
+- `transaction_items`
+- `budgets`
+- `shopping_lists`
+- `shopping_list_items`
+
+Important invariants:
+
+- Transaction item writes are atomic with their parent transaction.
+- Transaction items are deleted when a transaction is deleted.
+- Shopping-list items are deleted when a list is deleted.
+- A budget is unique per category.
+- Imported transactions are validated before insertion.
+- Money values are stored as numeric values with a documented precision policy.
+
+## 6. API boundaries
+
+Initial resource groups:
+
+```text
+GET/POST/PATCH/DELETE /api/categories
+GET/POST/PATCH/DELETE /api/transactions
+GET/PUT/DELETE        /api/budgets
+GET/POST/PATCH/DELETE /api/shopping-lists
+POST                  /api/receipts/parse
+GET/POST              /api/export and /api/import
+GET                   /api/analytics
+```
+
+The exact route format and response envelope should be finalized in an
+OpenAPI document before frontend implementation reaches feature-complete
+status.
+
+## 7. Deployment
+
+Recommended single-VPS deployment:
+
+```text
+Caddy
+  ├── static SvelteKit assets
+  └── reverse proxy /api → Rust process
+
+Rust process
+  └── /var/lib/uangku/uangku.sqlite
+```
+
+Operational requirements:
+
+- HTTPS
+- Systemd service or equivalent process supervisor
+- Application logs with rotation
+- Health endpoint: `GET /health`
+- Readiness endpoint that verifies database access
+- Nightly backup
+- Backup restore test before launch
+- Migration rollback procedure documented
+
+## 8. Security baseline
+
+- No Gemini, OCR, database, or signing secrets in Svelte/browser bundles.
+- HTTPS-only production traffic.
+- Secure, HttpOnly, SameSite cookies if cookie sessions are used.
+- Request body and image-size limits.
+- MIME-type and image validation.
+- Rate limiting on authentication and OCR endpoints.
+- Parameterized SQL only.
+- Structured audit logging for destructive operations.
+- CORS restricted to the deployed web origin.
+
+## 9. Data migration
+
+The existing Flutter application already supports CSV export including line
+items. The first migration path should be:
+
+```text
+Flutter export CSV → Web import validation → SQLite transaction
+```
+
+The import process must produce a validation report and must not partially
+import a malformed file unless partial import is explicitly selected.
+
+## 10. Validation gates
+
+Before production launch, validate:
+
+1. Existing CSV exports round-trip through the web importer.
+2. Transaction and item totals remain consistent.
+3. Analytics match the Flutter implementation for shared fixtures.
+4. SQLite backup restoration works on a clean VPS.
+5. OCR provider failures return safe, actionable errors.
+6. The application remains responsive within the VPS resource budget.
+7. Browser bundles contain no provider secrets.
+
+## 11. Open questions
+
+- Is the web app single-user or account-based at launch?
+- Should web and mobile share one synchronized account database?
+- Should receipt images be retained, and for how long?
+- Is OCR allowed to send receipt data to third-party providers?
+- What maximum transaction and image history should be supported?
+- Is offline web access required after the first release?

@@ -1,0 +1,96 @@
+# Uangku Web Backlog
+
+**Status:** Proposed  
+**Priority:** P0 is required for MVP; P1 is important; P2 is later
+
+## Foundation
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-001 | P0 | Create SvelteKit web app | App runs locally and has environment-specific configuration |
+| WEB-002 | P0 | Create Rust Axum API | API starts, exposes `/health`, and returns structured errors |
+| WEB-003 | P0 | Add SQLite migrations | Fresh database and upgrade path both work |
+| WEB-004 | P0 | Add CI checks | Rust tests, frontend checks, formatting, and linting run in CI |
+| WEB-005 | P0 | Add OpenAPI contract | Core endpoints and error responses are documented |
+
+## Core data
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-010 | P0 | Manage categories | Create, edit, list, and delete categories with validation |
+| WEB-011 | P0 | Create transaction | Parent transaction and line items commit atomically |
+| WEB-012 | P0 | Edit transaction | Existing items are replaced safely and totals remain valid |
+| WEB-013 | P0 | Delete transaction | Transaction and child items are deleted together |
+| WEB-014 | P0 | Browse transactions | Search, category filter, type filter, and date/amount sorting work |
+| WEB-015 | P0 | Configure budgets | One budget per category can be created, updated, and deleted |
+
+## Web UI
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-020 | P0 | Responsive app shell | Navigation works on desktop and mobile browser widths |
+| WEB-021 | P0 | Dashboard | Monthly totals, budget progress, and category summaries render correctly |
+| WEB-022 | P0 | Transaction screens | List, add, edit, delete, and empty/error states are covered |
+| WEB-023 | P1 | Settings | Categories, budgets, currency, and theme settings are usable |
+| WEB-024 | P1 | Loading/error UX | All API calls expose loading, retry, and actionable error states |
+
+## Migration and interoperability
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-030 | P0 | Import Flutter CSV | Existing exports import transaction items without silent loss |
+| WEB-031 | P0 | Export web CSV | Exported data can be re-imported by Flutter |
+| WEB-032 | P0 | Data validation report | Invalid rows are reported before commit |
+| WEB-033 | P1 | Fixture parity tests | Shared fixtures verify totals and analytics against Flutter behavior |
+
+## Shopping and analytics
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-040 | P1 | Shopping lists | Create, edit, check, delete, and complete lists |
+| WEB-041 | P1 | Convert checked items | Checked items become one atomic transaction |
+| WEB-042 | P1 | Analytics ranges | All-time, rolling, yearly, and custom ranges work |
+| WEB-043 | P1 | Analytics breakdowns | Trend, category, budget, and top-item views match fixtures |
+| WEB-044 | P2 | Price history | Item history and detail views are available |
+
+## Receipt workflow
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-050 | P1 | Upload receipt | Server validates image type and size |
+| WEB-051 | P1 | Parse receipt | OCR provider is called only by the Rust API |
+| WEB-052 | P1 | Review receipt | User can edit merchant, date, category, amount, and items |
+| WEB-053 | P1 | OCR failure handling | Provider errors are safe, visible, and retryable |
+| WEB-054 | P2 | Receipt retention | User can delete retained receipt images |
+
+## Operations and security
+
+| ID | Priority | Story | Acceptance criteria |
+|---|---|---|---|
+| WEB-060 | P0 | VPS deployment | HTTPS, reverse proxy, systemd process, and environment config work |
+| WEB-061 | P0 | SQLite backups | Automated backup runs and restore is documented |
+| WEB-062 | P0 | Secret handling | No provider secret appears in browser assets or logs |
+| WEB-063 | P0 | Resource test | App remains stable within 2 GB RAM and 2 CPU cores |
+| WEB-064 | P1 | Rate limiting | Authentication and OCR endpoints are protected |
+| WEB-065 | P1 | Monitoring | Logs, health checks, disk usage, and backup failures are observable |
+
+## Later backlog
+
+- Offline web support and synchronization
+- Multi-user accounts and sharing
+- PostgreSQL migration if concurrency or scale requires it
+- Background OCR jobs
+- Full-text search
+- Audit history
+- Automated mobile/browser visual regression tests
+
+## Definition of done
+
+An item is complete when:
+
+1. Acceptance criteria pass.
+2. Automated tests cover the main behavior.
+3. Errors and empty states are handled.
+4. Security implications are reviewed.
+5. Documentation is updated.
+6. The feature passes the relevant parity test against the Flutter app.
