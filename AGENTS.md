@@ -37,6 +37,7 @@ There is no `.env.example`; create `.env` manually before running.
 
 - `crates/api` — Rust Axum + SQLx + SQLite API. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (run inside `crates/api`). sqlx 0.9 rejects dynamically built SQL strings except via `QueryBuilder`.
 - `apps/web` — SvelteKit 3 / Svelte 5 SPA. `npm run check`, `npm test`, `npm run build` (run inside `apps/web`). Import `src/lib` via `#lib/<file>.js` (explicit extension required).
+- CI is split by path: `.github/workflows/web.yml` runs only for `apps/web/**` and `crates/**`; `build.yml` (Flutter Android/iOS) skips PRs that only touch web, `docs/**`, or `*.md`. Keep those `paths` / `paths-ignore` lists in sync when adding directories.
 - The root `web/` directory belongs to Flutter web; don't put the Svelte app there. Plan and ADRs are in `docs/`.
 
 ## Lint rules that bite
