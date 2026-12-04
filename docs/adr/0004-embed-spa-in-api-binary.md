@@ -1,6 +1,6 @@
 # ADR-0004: Embed the SPA in the API Binary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 
 ## Context
@@ -15,13 +15,13 @@ and already served by one Rust process. There is no CDN requirement.
 
 Options considered:
 
-1. **Caddy + reverse proxy** (previous plan) — flexible, standard, but two moving parts
+1. **Caddy + reverse proxy** (previous plan): flexible and standard, but two moving parts
    and a config file that can drift from the API routes.
-2. **Rust serves files from disk** (`ServeDir`) — one process, but the binary is not
+2. **Rust serves files from disk** (`ServeDir`): one process, but the binary is not
    self-contained: `apps/web/build` must be shipped and kept next to it.
-3. **Embed the build output with `rust-embed`** — one self-contained binary; assets are
+3. **Embed the build output with `rust-embed`**: one self-contained binary; assets are
    compiled in and immutable at runtime.
-4. **Server-side rendering with `adapter-node`** — unnecessary for an app whose data is
+4. **Server-side rendering with `adapter-node`**: unnecessary for an app whose data is
    fetched client-side from the API; adds a Node runtime we otherwise avoid.
 
 ## Decision
@@ -59,14 +59,17 @@ Negative:
 - A frontend change requires rebuilding the Rust binary (compile-time coupling).
 - `cargo build --features embed-web` fails until `apps/web/build` exists; CI has a
   dedicated job that builds the web assets first.
-- Binary size grows by the asset bundle (currently ~100 KB compressed).
+- Binary size grows by the uncompressed asset bundle: measured 404,592 bytes on
+  2026-12-04 (release build 9,285,256 bytes without the feature, 9,689,848 with it; the
+  SPA build is 320 KB on disk and 61 KB gzipped).
 - Not suitable if assets must be served from a CDN or updated independently of the API.
 
 ## Validation
 
 - `cargo test --features embed-web` covers the shell, SPA fallback, immutable caching,
   content types, and JSON 404s for API paths.
-- A browser run against the embedded binary (register → add transaction → dashboard →
-  analytics → sign out → sign in) passes.
+- `apps/web/e2e/app.test.mjs` drives Chrome against the embedded binary in CI (the
+  "Embedded binary" job): register, transactions, budgets, analytics, settings, sign out
+  and back in, plus a 375px overflow check on every page.
 - Revisit if asset size grows past a few MB, if a CDN is introduced, or if the web app
   needs to ship independently of the API.

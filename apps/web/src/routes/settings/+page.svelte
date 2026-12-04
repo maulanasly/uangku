@@ -1,107 +1,165 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { auth } from '#lib/auth.svelte.js';
 	import { currency, supportedSymbols } from '#lib/currency.svelte.js';
 	import { formatMoney } from '#lib/format.js';
+	import type { ThemePreference } from '#lib/types.js';
 
-	let signingOut = $state(false);
+	const themes: { value: ThemePreference; label: string }[] = [
+		{ value: 'system', label: 'Match this device' },
+		{ value: 'light', label: 'Light' },
+		{ value: 'dark', label: 'Dark' }
+	];
 
-	async function signOut() {
-		signingOut = true;
+	let saving = $state(false);
+	let error = $state<string | null>(null);
+	let saved = $state<string | null>(null);
+
+	async function save(patch: { currency?: string; theme?: ThemePreference }, what: string) {
+		saving = true;
+		error = null;
+		saved = null;
 		try {
-			await auth.logout();
-			await goto('/login', { replace: true });
+			await auth.updatePreferences(patch);
+			saved = `${what} saved.`;
+		} catch (e) {
+			error = `Could not save ${what.toLowerCase()}: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
-			signingOut = false;
+			saving = false;
 		}
 	}
 </script>
+
+<svelte:head><title>Settings · Uangku</title></svelte:head>
 
 <div class="page-header">
 	<h1>Settings</h1>
 </div>
 
-<section class="card">
-	<h2>Account</h2>
-	{#if auth.user}
-		<p class="email">{auth.user.email}</p>
-	{/if}
-	<button class="danger" onclick={signOut} disabled={signingOut}>
-		{signingOut ? 'Signing out…' : 'Sign out'}
-	</button>
-</section>
+<p class="muted intro">Saved to your account, so they apply on every browser you sign in from.</p>
 
-<section class="card">
-	<h2>Currency</h2>
-	<p class="muted">Used for display only; amounts are stored as plain numbers.</p>
-	<div class="symbols" role="radiogroup" aria-label="Currency symbol">
-		{#each supportedSymbols as symbol (symbol)}
-			<button
-				role="radio"
-				aria-checked={currency.symbol === symbol}
-				class:selected={currency.symbol === symbol}
-				onclick={() => currency.set(symbol)}
-			>
-				{symbol}
-			</button>
-		{/each}
-	</div>
-	<p class="preview muted">Preview: {formatMoney(1234.5, currency.symbol)}</p>
-</section>
+{#if error}
+	<p class="error" role="alert">{error}</p>
+{/if}
+<p class="status muted" aria-live="polite">{saved ?? ''}</p>
 
-<section class="card links">
-	<h2>Manage</h2>
-	<ul>
-		<li><a href="/categories">Categories</a></li>
-		<li><a href="/budgets">Budgets</a></li>
-	</ul>
-</section>
+<div class="grid">
+	<fieldset class="card" disabled={saving}>
+		<legend>Currency symbol</legend>
+		<p class="muted hint">Changes how amounts are shown. Stored amounts stay the same.</p>
+		<div class="options">
+			{#each supportedSymbols as symbol (symbol)}
+				<label class="option">
+					<input
+						type="radio"
+						name="currency"
+						value={symbol}
+						checked={currency.symbol === symbol}
+						onchange={() => save({ currency: symbol }, 'Currency')}
+					/>
+					{symbol}
+				</label>
+			{/each}
+		</div>
+		<p class="muted money">Example: {formatMoney(1234.5, currency.symbol)}</p>
+	</fieldset>
+
+	<fieldset class="card" disabled={saving}>
+		<legend>Theme</legend>
+		<div class="options">
+			{#each themes as theme (theme.value)}
+				<label class="option">
+					<input
+						type="radio"
+						name="theme"
+						value={theme.value}
+						checked={(auth.user?.theme ?? 'system') === theme.value}
+						onchange={() => save({ theme: theme.value }, 'Theme')}
+					/>
+					{theme.label}
+				</label>
+			{/each}
+		</div>
+	</fieldset>
+</div>
+
+<p class="muted more">
+	Category names are edited in <a href="/categories">Categories</a>; monthly limits in
+	<a href="/budgets">Budgets</a>.
+</p>
 
 <style>
-	section + section {
-		margin-top: 1rem;
-	}
-
-	h2 {
+	.intro {
 		margin: 0 0 0.5rem;
-		font-size: 0.9rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--muted);
 	}
 
-	.email {
-		margin: 0 0 0.75rem;
-		font-weight: 600;
+	.status {
+		min-height: 1.45em;
+		margin: 0 0 0.5rem;
 	}
 
-	.symbols {
-		display: flex;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		margin: 0.75rem 0;
-	}
-
-	.symbols button {
-		min-width: 3rem;
-	}
-
-	.symbols button.selected {
-		background: var(--primary);
-		border-color: var(--primary);
-		color: #fff;
-		font-weight: 600;
-	}
-
-	.preview {
-		margin: 0;
-	}
-
-	.links ul {
-		list-style: none;
-		padding: 0;
-		margin: 0;
+	.grid {
 		display: grid;
-		gap: 0.35rem;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1rem;
+	}
+
+	@media (max-width: 640px) {
+		.grid {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	fieldset {
+		margin: 0;
+		min-width: 0;
+	}
+
+	legend {
+		font-weight: 600;
+		padding: 0 0.25rem;
+	}
+
+	.hint {
+		margin: 0 0 0.5rem;
+		font-size: 0.875rem;
+	}
+
+	.options {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+
+	.option {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 44px;
+		padding: 0 0.85rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-chip);
+		cursor: pointer;
+	}
+
+	.option:hover {
+		background: var(--surface-alt);
+	}
+
+	.option:has(input:checked) {
+		background: var(--selected);
+		border-color: var(--action);
+		font-weight: 600;
+	}
+
+	.option input {
+		min-height: auto;
+		margin: 0;
+		accent-color: var(--action);
+		cursor: pointer;
+	}
+
+	.more {
+		margin-top: 1.25rem;
 	}
 </style>

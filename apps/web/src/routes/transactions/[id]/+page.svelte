@@ -39,12 +39,14 @@
 	}
 </script>
 
+<svelte:head><title>Edit transaction · Uangku</title></svelte:head>
+
 <div class="page-header">
 	<h1>Edit transaction</h1>
 </div>
 
 {#if loading}
-	<p class="muted">Loading…</p>
+	<p class="muted">Loading the transaction…</p>
 {:else if transaction}
 	{#key transaction.id}
 		<TransactionForm
@@ -57,6 +59,8 @@
 		/>
 	{/key}
 {:else}
-	<p class="error" role="alert">{error ?? 'Transaction not found.'}</p>
+	<p class="error" role="alert">
+		Could not open this transaction: {error ?? 'it no longer exists'}.
+	</p>
 	<a href="/transactions">Back to transactions</a>
 {/if}

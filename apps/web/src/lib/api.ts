@@ -62,6 +62,8 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		login: (email: string, password: string) =>
 			request<User>('POST', '/api/auth/login', { email, password }),
 		logout: () => request<void>('POST', '/api/auth/logout'),
+		updatePreferences: (patch: Partial<Pick<User, 'currency' | 'theme'>>) =>
+			request<User>('PATCH', '/api/auth/me', patch),
 
 		listCategories: () => request<Category[]>('GET', '/api/categories'),
 		createCategory: (input: { name: string; icon: string }) =>

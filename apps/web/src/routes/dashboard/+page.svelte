@@ -2,14 +2,16 @@
 	import { api } from '#lib/api.js';
 	import { budgetProgress } from '#lib/budget.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import BudgetBar from '#lib/components/BudgetBar.svelte';
+	import MonthSwitcher from '#lib/components/MonthSwitcher.svelte';
+	import SpendBar from '#lib/components/SpendBar.svelte';
 	import {
 		dailyAllowance,
+		daysLeftInMonth,
 		isCurrentMonth,
 		monthKey,
 		monthLabel,
-		monthRange,
-		shiftMonth
+		monthPace,
+		monthRange
 	} from '#lib/dates.js';
 	import { formatMoney } from '#lib/format.js';
 	import type { Budget, Spending } from '#lib/types.js';
@@ -23,20 +25,21 @@
 
 	const range = $derived(monthRange(month));
 	const key = $derived(monthKey(month));
+	const current = $derived(isCurrentMonth(month));
+	const pace = $derived(monthPace(month));
 	const totalSpent = $derived(spending?.total ?? 0);
 	// Progress counts only categories that have a budget for this month.
 	const progress = $derived(budgetProgress(spending?.categories ?? [], budgets));
-	const allowance = $derived(
-		isCurrentMonth(month) ? dailyAllowance(progress.remaining) : null
-	);
-	const spendingByCategory = $derived(
+	const spentByCategory = $derived(
 		new Map((spending?.categories ?? []).map((c) => [c.category, c.amount]))
 	);
+	const budgeted = $derived(new Set(budgets.map((b) => b.categoryId)));
+	const unbudgeted = $derived((spending?.categories ?? []).filter((c) => !budgeted.has(c.category)));
 
 	let requestId = 0;
 
 	async function load() {
-		const current = ++requestId;
+		const id = ++requestId;
 		loading = true;
 		error = null;
 		try {
@@ -44,224 +47,177 @@
 				api.listBudgets(key),
 				api.spending(range.from, range.to)
 			]);
-			if (current !== requestId) return;
+			if (id !== requestId) return;
 			budgets = budgetList;
 			spending = result;
 		} catch (e) {
-			if (current === requestId) error = e instanceof Error ? e.message : String(e);
+			if (id === requestId) error = e instanceof Error ? e.message : String(e);
 		} finally {
-			if (current === requestId) loading = false;
+			if (id === requestId) loading = false;
 		}
 	}
 
 	$effect(() => {
 		void key;
 		void range.from;
-		void range.to;
 		load();
 	});
 </script>
+
+<svelte:head><title>Dashboard · Uangku</title></svelte:head>
 
 <div class="page-header">
 	<h1>Dashboard</h1>
 	<a class="button primary" href="/transactions/new">Add transaction</a>
 </div>
 
-<div class="card month">
-	<button onclick={() => (month = shiftMonth(month, -1))} aria-label="Previous month">‹</button>
-	<div>
-		<strong>{monthLabel(month)}</strong>
-		{#if !isCurrentMonth(month)}
-			<button
-				class="link"
-				onclick={() => (month = new Date(now.getFullYear(), now.getMonth(), 1))}>Back to today</button
-			>
-		{/if}
-	</div>
-	<button onclick={() => (month = shiftMonth(month, 1))} aria-label="Next month">›</button>
-</div>
+<MonthSwitcher bind:month />
 
 {#if error}
-	<p class="error" role="alert">{error} <button onclick={load}>Retry</button></p>
+	<p class="error" role="alert">
+		Could not load {monthLabel(month)}: {error}
+		<button onclick={load}>Try again</button>
+	</p>
 {/if}
 
 {#if loading && spending === null}
-	<p class="muted">Loading…</p>
-{:else}
-	<div class="cards">
-		<section class="card">
-			<h2>Spent</h2>
-			<p class="kpi">{formatMoney(totalSpent, currency.symbol)}</p>
-			<p class="muted">
-				{progress.totalBudget > 0
-					? `of ${formatMoney(progress.totalBudget, currency.symbol)} budgeted`
-					: 'No budgets set yet'}
+	<p class="muted">Loading {monthLabel(month)}…</p>
+{:else if spending}
+	<section class="card focus" aria-labelledby="focus-label">
+		{#if progress.totalBudget > 0}
+			<p id="focus-label" class="muted">
+				{progress.remaining < 0 ? 'Over budget' : 'Left to spend'}
 			</p>
-		</section>
-		<section class="card">
-			<h2>Remaining</h2>
-			<p class="kpi" class:over={progress.remaining < 0}>
-				{formatMoney(progress.remaining, currency.symbol)}
+			<p class="figure money" class:over={progress.remaining < 0}>
+				{formatMoney(Math.abs(progress.remaining), currency.symbol)}
 			</p>
-			<p class="muted">
-				{#if allowance !== null && progress.totalBudget > 0}
-					≈ {formatMoney(allowance, currency.symbol)} per day for the rest of the month
-				{:else if progress.unbudgetedSpent > 0}
-					{formatMoney(progress.unbudgetedSpent, currency.symbol)} spent outside budgets
+			<p class="muted money">
+				{#if current && progress.remaining > 0}
+					About {formatMoney(dailyAllowance(progress.remaining), currency.symbol)} a day for the
+					next {daysLeftInMonth()} days.
 				{:else}
-					{totalSpent > 0 ? 'All spending is budgeted' : 'Nothing spent this month'}
+					{formatMoney(totalSpent, currency.symbol)} spent in {monthLabel(month)}.
 				{/if}
 			</p>
-		</section>
-	</div>
-
-	{#if progress.totalBudget > 0}
-		<div class="card overall">
-			<div class="line">
-				<strong>Budget progress</strong>
-				<span class:over={progress.remaining < 0}>{Math.round(progress.ratio * 100)}%</span>
-			</div>
-			<div class="track">
-				<div
-					class="fill"
-					class:full-fill={progress.remaining < 0}
-					style:width={`${Math.min(progress.ratio, 1) * 100}%`}
-				></div>
-			</div>
-			{#if progress.unbudgetedSpent > 0}
-				<p class="muted unbudgeted">
-					{formatMoney(progress.budgetedSpent, currency.symbol)} of {formatMoney(totalSpent, currency.symbol)}
-					spent is covered by budgets ({formatMoney(progress.unbudgetedSpent, currency.symbol)} is not).
+			<SpendBar
+				label="All budgets"
+				spent={progress.budgetedSpent}
+				limit={progress.totalBudget}
+				symbol={currency.symbol}
+				{pace}
+				size="large"
+			/>
+			{#if pace !== null}
+				<p class="legend muted">
+					<span class="tick" aria-hidden="true"></span>
+					Pace: where spending would be today if spread evenly across the month.
 				</p>
 			{/if}
-		</div>
-	{/if}
-
-	<section class="card">
-		<h2>Categories</h2>
-		{#if budgets.length === 0}
-			<p class="muted">
-				Set per-category budgets to track them here. <a href="/budgets">Set budgets</a>
-			</p>
 		{:else}
-			{#each budgets as budget (budget.categoryId)}
-				<BudgetBar {budget} spent={spendingByCategory.get(budget.categoryId) ?? 0} symbol={currency.symbol} />
-			{/each}
+			<p id="focus-label" class="muted">Spent in {monthLabel(month)}</p>
+			<p class="figure money">{formatMoney(totalSpent, currency.symbol)}</p>
+			<p class="muted">
+				No budgets apply to this month.
+				<a href="/budgets">Set budgets</a> to see what is left to spend.
+			</p>
 		{/if}
 	</section>
 
-	{#if spending && spending.categories.length > 0}
-		<section class="card">
-			<h2>Spending by category</h2>
-			<ul class="breakdown">
-				{#each spending.categories as c (c.category)}
+	{#if budgets.length > 0}
+		<section class="card stack" aria-labelledby="by-budget">
+			<h2 id="by-budget">By budget</h2>
+			{#each budgets as budget (budget.categoryId)}
+				<SpendBar
+					label={budget.categoryName}
+					spent={spentByCategory.get(budget.categoryId) ?? 0}
+					limit={budget.monthlyLimit}
+					symbol={currency.symbol}
+					{pace}
+				/>
+			{/each}
+		</section>
+	{/if}
+
+	{#if unbudgeted.length > 0}
+		<section class="card" aria-labelledby="no-budget">
+			<h2 id="no-budget">Spent without a budget</h2>
+			<ul class="plain">
+				{#each unbudgeted as c (c.category)}
 					<li>
 						<span>{c.name}</span>
-						<span>{formatMoney(c.amount, currency.symbol)}</span>
+						<span class="money">{formatMoney(c.amount, currency.symbol)}</span>
 					</li>
 				{/each}
 			</ul>
 		</section>
 	{/if}
+
+	{#if totalSpent === 0 && budgets.length === 0}
+		<p class="muted">
+			Nothing recorded for {monthLabel(month)}.
+			<a href="/transactions/new">Add a transaction</a> to start tracking it.
+		</p>
+	{/if}
 {/if}
 
 <style>
-	.month {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		margin-bottom: 1rem;
-	}
-
-	.month button {
-		font-size: 1.25rem;
-		padding: 0.25rem 0.75rem;
-	}
-
-	.link {
-		border: none;
-		background: none;
-		color: var(--primary-dark);
-		padding: 0 0 0 0.5rem;
-		font-size: 0.85rem;
-	}
-
-	.cards {
+	.focus {
 		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 1rem;
+		gap: 0.5rem;
 		margin-bottom: 1rem;
+		padding: 1.5rem;
 	}
 
-	@media (max-width: 640px) {
-		.cards {
-			grid-template-columns: 1fr;
-		}
-	}
-
-	h2 {
-		margin: 0 0 0.5rem;
-		font-size: 0.9rem;
-		font-weight: 600;
-		color: var(--muted);
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-	}
-
-	.kpi {
+	.focus p {
 		margin: 0;
-		font-size: 1.8rem;
-		font-weight: 700;
 	}
 
-	.kpi.over,
-	.over {
+	.figure {
+		font-size: 2.5rem;
+		font-weight: 700;
+		line-height: 1.1;
+	}
+
+	.figure.over {
 		color: var(--danger);
 	}
 
-	.overall {
-		margin-bottom: 1rem;
-		display: grid;
-		gap: 0.5rem;
-	}
-
-	.line {
+	.legend {
 		display: flex;
-		justify-content: space-between;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.85rem;
 	}
 
-	.track {
-		height: 10px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--muted) 20%, transparent);
-		overflow: hidden;
+	.tick {
+		width: 3px;
+		height: 14px;
+		border-radius: 2px;
+		background: var(--pace);
+		flex: none;
 	}
 
-	.fill {
-		height: 100%;
-		background: var(--primary);
+	.stack {
+		display: grid;
+		gap: 1.25rem;
+		margin-bottom: 1rem;
 	}
 
-	.full-fill {
-		background: var(--danger);
+	.stack h2 {
+		margin: 0;
 	}
 
-	.breakdown {
+	.plain {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
-		gap: 0.35rem;
+		gap: 0.4rem;
 	}
 
-	.breakdown li {
+	.plain li {
 		display: flex;
 		justify-content: space-between;
-	}
-
-	.unbudgeted {
-		margin: 0;
-		font-size: 0.8rem;
+		gap: 1rem;
 	}
 </style>

@@ -1,13 +1,13 @@
 # ADR-0005: Version Monthly Budgets by Effective Month
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 
 ## Context
 
 Budgets were a single row per `(user, category)`: the limit applied to every month.
-Editing a limit therefore rewrote history — a dashboard for October changed when the
-limit was updated in December — which makes month-over-month comparison dishonest.
+Editing a limit therefore rewrote history: a dashboard for October changed when the
+limit was updated in December, which makes month-over-month comparison dishonest.
 
 Options:
 
@@ -46,7 +46,7 @@ Positive:
 Negative:
 
 - More SQL: the effective row needs a window function (`ROW_NUMBER`) per category.
-- Three-month version history is invisible in the UI; there is no "budget changes" view.
+- Version history is not visible in the UI: you see the limit for a month, not when it changed.
 - Tombstones accumulate (small, and cascaded away with the category).
 
 ## Validation

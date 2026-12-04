@@ -2,17 +2,18 @@
 	import { api } from '#lib/api.js';
 	import type { Category } from '#lib/types.js';
 
+	/** Flutter's generic category icon; the web app does not render category icons. */
+	const DEFAULT_ICON = 'category';
+
 	let categories = $state<Category[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 
 	let name = $state('');
-	let icon = $state('category');
 	let adding = $state(false);
 
 	let editingId = $state<string | null>(null);
 	let editName = $state('');
-	let editIcon = $state('');
 
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -22,7 +23,7 @@
 		try {
 			categories = await api.listCategories();
 		} catch (e) {
-			error = message(e);
+			error = `Could not load categories: ${message(e)}`;
 		} finally {
 			loading = false;
 		}
@@ -37,55 +38,54 @@
 		adding = true;
 		error = null;
 		try {
-			await api.createCategory({ name, icon });
+			await api.createCategory({ name, icon: DEFAULT_ICON });
 			name = '';
-			icon = 'category';
 			await load();
 		} catch (e) {
-			error = message(e);
+			error = `Could not add the category: ${message(e)}`;
 		} finally {
 			adding = false;
 		}
 	}
 
-	function startEdit(category: Category) {
-		editingId = category.id;
-		editName = category.name;
-		editIcon = category.icon;
-	}
-
-	async function saveEdit() {
+	async function saveEdit(event: SubmitEvent) {
+		event.preventDefault();
 		if (!editingId) return;
 		error = null;
 		try {
-			await api.updateCategory(editingId, { name: editName, icon: editIcon });
+			await api.updateCategory(editingId, { name: editName });
 			editingId = null;
 			await load();
 		} catch (e) {
-			error = message(e);
+			error = `Could not rename the category: ${message(e)}`;
 		}
 	}
 
 	async function remove(category: Category) {
-		if (!confirm(`Delete category “${category.name}”?`)) return;
+		if (!confirm(`Delete the category “${category.name}”? Its budgets are deleted too.`)) return;
 		error = null;
 		try {
 			await api.deleteCategory(category.id);
 			await load();
 		} catch (e) {
-			error = message(e);
+			error = `Could not delete “${category.name}”: ${message(e)}`;
 		}
 	}
 </script>
 
+<svelte:head><title>Categories · Uangku</title></svelte:head>
+
 <div class="page-header">
 	<h1>Categories</h1>
+	<a href="/budgets">Set monthly budgets</a>
 </div>
 
 <form class="card add" onsubmit={add}>
-	<input placeholder="Category name" aria-label="Category name" bind:value={name} required />
-	<input placeholder="Icon" aria-label="Icon name" bind:value={icon} required />
-	<button class="primary" disabled={adding}>Add</button>
+	<label for="new-category">New category</label>
+	<div class="controls">
+		<input id="new-category" placeholder="e.g. Groceries" bind:value={name} required />
+		<button class="primary" disabled={adding}>{adding ? 'Adding…' : 'Add category'}</button>
+	</div>
 </form>
 
 {#if error}
@@ -93,20 +93,30 @@
 {/if}
 
 {#if loading}
-	<p class="muted">Loading…</p>
+	<p class="muted">Loading categories…</p>
+{:else if categories.length === 0}
+	<p class="muted">No categories yet. Add one above to start sorting transactions.</p>
 {:else}
 	<ul class="list">
 		{#each categories as c (c.id)}
 			<li class="card row">
 				{#if editingId === c.id}
-					<input aria-label="Name" bind:value={editName} />
-					<input aria-label="Icon" bind:value={editIcon} />
-					<button class="primary" onclick={saveEdit}>Save</button>
-					<button onclick={() => (editingId = null)}>Cancel</button>
+					<form class="edit" onsubmit={saveEdit}>
+						<label for={`rename-${c.id}`} class="visually-hidden">Rename {c.name}</label>
+						<input id={`rename-${c.id}`} bind:value={editName} required />
+						<button class="primary">Save</button>
+						<button type="button" onclick={() => (editingId = null)}>Cancel</button>
+					</form>
 				{:else}
 					<span class="name">{c.name}</span>
-					<span class="muted">{c.icon}</span>
-					<button onclick={() => startEdit(c)}>Edit</button>
+					<button
+						onclick={() => {
+							editingId = c.id;
+							editName = c.name;
+						}}
+					>
+						Rename
+					</button>
 					<button class="danger" onclick={() => remove(c)}>Delete</button>
 				{/if}
 			</li>
@@ -116,20 +126,32 @@
 
 <style>
 	.add {
-		display: flex;
-		gap: 0.5rem;
+		display: grid;
+		gap: 0.4rem;
 		margin-bottom: 1rem;
-		flex-wrap: wrap;
 	}
 
-	.add input {
+	.add label {
+		font-weight: 600;
+	}
+
+	.controls,
+	.edit {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
 		flex: 1;
+	}
+
+	.controls input,
+	.edit input {
+		flex: 1 1 12rem;
 	}
 
 	.list {
 		list-style: none;
 		padding: 0;
-		margin: 0.75rem 0 0;
+		margin: 0;
 		display: grid;
 		gap: 0.5rem;
 	}
@@ -138,14 +160,11 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
+		flex-wrap: wrap;
 	}
 
 	.name {
 		flex: 1;
 		font-weight: 600;
-	}
-
-	.row input {
-		flex: 1;
 	}
 </style>

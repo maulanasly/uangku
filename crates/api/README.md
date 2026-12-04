@@ -17,6 +17,7 @@ Configuration (environment variables):
 | `UANGKU_BIND` | `127.0.0.1:8080` | Listen address |
 | `UANGKU_CORS_ORIGIN` | `http://localhost:5173` | Allowed browser origin (not needed behind the dev proxy / Caddy) |
 | `UANGKU_SECURE_COOKIES` | unset | Set to `0` to omit `Secure` from the session cookie (plain-HTTP local testing only) |
+| `UANGKU_TRUST_PROXY` | unset | Set to `1` behind a proxy that overwrites `X-Forwarded-For` (Caddy does), so rate limiting sees real client addresses. Leave unset when clients reach the API directly, or they can spoof the header |
 | `RUST_LOG` | `uangku_api=info,tower_http=info` | Log filter |
 
 SQLite runs in WAL mode with foreign keys on and a 5 s busy timeout.
@@ -74,7 +75,8 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | POST | `/api/auth/register` | `{email, password}`; seeds the three default categories for the new account; sets the session cookie |
 | POST | `/api/auth/login` | Same body; `401` with an identical message for unknown email and wrong password |
 | POST | `/api/auth/logout` | Deletes the session and clears the cookie |
-| GET | `/api/auth/me` | Current user |
+| GET | `/api/auth/me` | Current user with `currency` and `theme` |
+| PATCH | `/api/auth/me` | `{currency?, theme?}`; currency is one of `$ Rp € £ ¥`, theme is `system`, `light`, or `dark` |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
 | GET, POST | `/api/categories` | |
 | PATCH, DELETE | `/api/categories/{id}` | Delete returns `409` while transactions or budgets reference it |

@@ -1,23 +1,14 @@
-const KEY = 'uangku.currency';
+import { auth } from './auth.svelte.js';
+
+/** Matches the API's accepted list and the Flutter app's `supportedSymbols`. */
 export const supportedSymbols = ['$', 'Rp', '€', '£', '¥'] as const;
 
-function load(): string {
-	if (typeof localStorage === 'undefined') return '$';
-	const stored = localStorage.getItem(KEY);
-	return stored && supportedSymbols.includes(stored as (typeof supportedSymbols)[number])
-		? stored
-		: '$';
-}
-
-/** Browser-local currency preference, matching `PreferencesService` keys on the Flutter side. */
-class CurrencyPreference {
-	symbol = $state(load());
-
+/** The signed-in account's currency symbol; stored server-side so it follows the user. */
+export const currency = {
+	get symbol(): string {
+		return auth.user?.currency ?? '$';
+	},
 	set(symbol: string) {
-		if (!supportedSymbols.includes(symbol as (typeof supportedSymbols)[number])) return;
-		this.symbol = symbol;
-		if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, symbol);
+		return auth.updatePreferences({ currency: symbol });
 	}
-}
-
-export const currency = new CurrencyPreference();
+};

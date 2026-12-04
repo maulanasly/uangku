@@ -11,6 +11,8 @@ Group=uangku
 WorkingDirectory=/opt/uangku
 Environment=UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite
 Environment=UANGKU_BIND=127.0.0.1:8080
+# Caddy in front overwrites X-Forwarded-For; without this every client shares one rate-limit bucket.
+Environment=UANGKU_TRUST_PROXY=1
 Environment=RUST_LOG=uangku_api=info,tower_http=warn
 ExecStart=/opt/uangku/uangku-api
 Restart=on-failure

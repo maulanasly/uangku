@@ -90,10 +90,18 @@ pub async fn send_with_ip(
     }
 }
 
+/// Test state: behind a trusted proxy, so `send_with_ip` can pick the client.
+pub fn test_state(pool: SqlitePool) -> AppState {
+    AppState {
+        trust_proxy: true,
+        ..AppState::new(pool)
+    }
+}
+
 /// A router over a fresh in-memory database, with no session yet.
 pub async fn anonymous_app() -> (Router, SqlitePool) {
     let pool = db::connect("sqlite::memory:", 1).await.unwrap();
-    let app = uangku_api::app(AppState::new(pool.clone()), ORIGIN);
+    let app = uangku_api::app(test_state(pool.clone()), ORIGIN);
     (app, pool)
 }
 
@@ -128,7 +136,7 @@ pub async fn test_app() -> Authed {
 
 /// A second account on the same database, for isolation tests.
 pub async fn sibling(client: &Authed, email: &str) -> Authed {
-    let app = uangku_api::app(AppState::new(client.pool.clone()), ORIGIN);
+    let app = uangku_api::app(test_state(client.pool.clone()), ORIGIN);
     let token = register_token(&app, email, PASSWORD).await;
     Authed {
         app,

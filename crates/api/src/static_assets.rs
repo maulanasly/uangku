@@ -30,6 +30,12 @@ pub async fn serve(uri: Uri) -> Response {
         return asset(requested, file.data.into_owned());
     }
 
+    // A missing file (favicon.ico, a stale chunk) must 404, not receive the HTML shell.
+    let last_segment = requested.rsplit('/').next().unwrap_or_default();
+    if last_segment.contains('.') {
+        return not_found();
+    }
+
     match Assets::get("index.html") {
         Some(file) => asset("index.html", file.data.into_owned()),
         None => not_found(),
@@ -88,6 +94,14 @@ mod tests {
             nested.headers().get(header::CONTENT_TYPE).unwrap(),
             "text/html"
         );
+    }
+
+    #[tokio::test]
+    async fn missing_files_are_404_not_the_shell() {
+        for uri in ["/favicon.ico", "/_app/immutable/chunks/gone.js"] {
+            let response = serve(Uri::from_static(uri)).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
     }
 
     #[tokio::test]

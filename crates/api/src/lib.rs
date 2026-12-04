@@ -21,9 +21,12 @@ pub struct AppState {
     pub pool: SqlitePool,
     /// Credential endpoints: 10 attempts per 5 minutes per client.
     pub auth_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
+    pub trust_proxy: bool,
+    pub secure_cookies: bool,
 }
 
 impl AppState {
+    /// Production defaults: ignore `X-Forwarded-For`, `Secure` cookies.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -31,6 +34,16 @@ impl AppState {
                 10,
                 std::time::Duration::from_secs(5 * 60),
             )),
+            trust_proxy: false,
+            secure_cookies: true,
+        }
+    }
+
+    pub fn from_config(pool: SqlitePool, config: &config::Config) -> Self {
+        Self {
+            trust_proxy: config.trust_proxy,
+            secure_cookies: config.secure_cookies,
+            ..Self::new(pool)
         }
     }
 }
