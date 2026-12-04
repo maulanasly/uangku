@@ -8,12 +8,21 @@
 		initial?: Transaction;
 		submitting?: boolean;
 		error?: string | null;
+		/** Manual entry derives the amount from items; a scanned receipt keeps its own total. */
+		deriveAmountFromItems?: boolean;
 		onsubmit: (input: TransactionInput) => void;
 		oncancel: () => void;
 	}
 
-	let { categories, initial, submitting = false, error = null, onsubmit, oncancel }: Props =
-		$props();
+	let {
+		categories,
+		initial,
+		submitting = false,
+		error = null,
+		deriveAmountFromItems = true,
+		onsubmit,
+		oncancel
+	}: Props = $props();
 
 	/** `<input type="number">` binds numbers (null when empty), never strings. */
 	interface ItemDraft {
@@ -52,8 +61,11 @@
 
 	const round = (value: number) => Math.round(value * 100) / 100;
 	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0), 0)));
-	// Like the Flutter app: with line items, the amount is their sum.
-	const amount = $derived(items.length > 0 ? itemsTotal : manualAmount);
+	// Like the Flutter app: with line items, the amount is their sum. A scanned
+	// receipt is the exception: its printed total already includes discounts.
+	const amount = $derived(
+		deriveAmountFromItems && items.length > 0 ? itemsTotal : manualAmount
+	);
 
 	function updateTotal(item: ItemDraft) {
 		if (item.unitPrice !== null && item.quantity !== null) {
@@ -124,7 +136,7 @@
 			Merchant
 			<input bind:value={merchant} placeholder="e.g. Indomaret" />
 		</label>
-		{#if items.length === 0}
+		{#if items.length === 0 || !deriveAmountFromItems}
 			<label>
 				Amount ({currency.symbol})
 				<input

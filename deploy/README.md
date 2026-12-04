@@ -61,6 +61,25 @@ The unit sets `UANGKU_TRUST_PROXY=1` because Caddy sits in front and overwrites
 `X-Forwarded-For`. If you expose the API without a proxy, remove that line: otherwise a
 client can send a fake header and bypass the login rate limit.
 
+## 3b. Receipt OCR sidecar (optional but recommended)
+
+The API calls a local OCR service for receipt photos. It needs Python and about 300 to
+500 MB of memory; the API keeps working without it when an LLM is configured.
+
+```bash
+python3 -m venv /opt/uangku/venv-ocr
+/opt/uangku/venv-ocr/bin/pip install -r /opt/uangku/ocr/requirements.txt
+# First run downloads the models:
+sudo -u uangku /opt/uangku/venv-ocr/bin/python /opt/uangku/ocr/server.py --port 8090
+cp deploy/../ocr/uangku-ocr.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now uangku-ocr.service
+curl -fsS localhost:8090/health    # {"status":"ok","engine":"rapidocr"}
+```
+
+The sidecar binds to `127.0.0.1` and has no authentication, so never expose its port. For
+the vision fallback, set `UANGKU_LLM_BASE_URL`, `UANGKU_LLM_API_KEY`, and
+`UANGKU_LLM_MODEL` on the API service; without them the API only uses local OCR.
+
 ## 4. Backups
 
 `uangku-api --backup <dir> [keep]` writes a consistent snapshot with `VACUUM INTO`

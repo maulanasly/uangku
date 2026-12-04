@@ -20,6 +20,11 @@ Environment:
   UANGKU_CORS_ORIGIN    http://localhost:5173
   UANGKU_SECURE_COOKIES set to 0 to omit Secure from the session cookie (plain HTTP)
   UANGKU_TRUST_PROXY    set to 1 behind a proxy that overwrites X-Forwarded-For
+  UANGKU_OCR_PROVIDER   auto (default), local, llm, or fixture
+  UANGKU_OCR_LOCAL_URL  RapidOCR sidecar, default http://127.0.0.1:8090
+  UANGKU_LLM_BASE_URL   OpenAI-compatible API root, e.g. https://api.openai.com/v1
+  UANGKU_LLM_API_KEY    bearer token for that API
+  UANGKU_LLM_MODEL      vision model name, e.g. gpt-4o-mini
   RUST_LOG              uangku_api=info,tower_http=info";
 
 #[tokio::main]

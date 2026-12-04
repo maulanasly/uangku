@@ -92,6 +92,8 @@ A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
 - **Analytics:** range presets, a daily or monthly spending chart, comparison with the
   previous period, and a category breakdown.
 - **Settings:** currency symbol and light/dark theme, saved to the account.
+- **Receipt scanning:** a photo is read on the server by a local OCR sidecar, with a
+  configurable vision-model fallback for poor photos; the draft is reviewed before saving.
 
 Visual direction lives in [`DESIGN.md`](DESIGN.md) and follows the Flutter Airy Blue theme.
 

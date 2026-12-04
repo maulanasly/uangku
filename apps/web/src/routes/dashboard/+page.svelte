@@ -68,7 +68,10 @@
 
 <div class="page-header">
 	<h1>Dashboard</h1>
-	<a class="button primary" href="/transactions/new">Add transaction</a>
+	<div class="header-actions">
+		<a class="button" href="/scanner">Scan receipt</a>
+		<a class="button primary" href="/transactions/new">Add transaction</a>
+	</div>
 </div>
 
 <MonthSwitcher bind:month />
@@ -161,6 +164,12 @@
 {/if}
 
 <style>
+	.header-actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
 	.focus {
 		display: grid;
 		gap: 0.5rem;

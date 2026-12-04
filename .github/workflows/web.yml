@@ -111,6 +111,9 @@ jobs:
         env:
           UANGKU_DATABASE_URL: sqlite://${{ runner.temp }}/e2e.sqlite
           UANGKU_SECURE_COOKIES: '0'
+          # Replay a bundled transcript so the scan flow runs without a sidecar.
+          UANGKU_OCR_PROVIDER: fixture
+          UANGKU_OCR_FIXTURE_FILE: tests/fixtures/receipts/text/lawson_qris.txt
         run: |
           cargo build --features embed-web
           ./target/debug/uangku-api > "${{ runner.temp }}/api.log" 2>&1 &

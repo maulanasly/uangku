@@ -92,3 +92,34 @@ export interface Spending {
 	points: SpendingPoint[];
 	categories: CategorySpending[];
 }
+
+export interface ReceiptItem {
+	name: string;
+	quantity: number;
+	unitPrice: number | null;
+	weight: number | null;
+	total: number;
+	itemCode?: string | null;
+	discountAmount?: number | null;
+	status?: 'purchased' | 'cancelled' | null;
+}
+
+export interface ReceiptDraft {
+	merchant: string | null;
+	date: string | null;
+	amount: number | null;
+	items: ReceiptItem[];
+	storeAddress: string | null;
+	receiptId: string | null;
+	paymentMethod: string | null;
+	subtotal: number | null;
+	totalDiscount: number | null;
+	changeDue: number | null;
+	reconciliationWarning: string | null;
+	rawText: string | null;
+}
+
+export interface ReceiptParseResult {
+	provider: 'local' | 'llm' | 'fixture';
+	receipt: ReceiptDraft;
+}

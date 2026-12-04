@@ -41,11 +41,16 @@ npm run build   # static SPA into build/ (adapter-static, fallback index.html)
   The SPA never stores the session token; it relies on the API's `HttpOnly` cookie.
 - Budgets are month-specific: `/budgets` edits the month it shows (changes apply from that
   month onward), and the dashboard reads the version in force for the selected month.
-- Pages: `/dashboard` (month navigation, budgets, pacing), `/transactions` (+ add/edit),
+- `/scanner` uploads a receipt photo, shows what the server read (provider, totals, warning,
+  raw text), and pre-fills the transaction form. The form keeps the printed total instead of
+  deriving it from the items when the draft came from a scan.
+- Pages: `/scanner`, `/dashboard` (month navigation, budgets, pacing), `/transactions` (+ add/edit),
   `/analytics` (range presets, trend, category breakdown), `/budgets`, `/categories`, `/settings`.
 - Currency symbol and theme are account preferences (`PATCH /api/auth/me`), chosen in
   `/settings`; supported symbols match `PreferencesService.supportedSymbols`.
 - Design: tokens, radii, contrast measurements, and the pace marker are in `../../DESIGN.md`.
 - Browser test: `BASE=http://127.0.0.1:8080 npm run e2e` against `cargo run --features embed-web`
-  on a fresh database (see `e2e/app.test.mjs`).
+  on a fresh database (see `e2e/app.test.mjs`). The scan step needs the fixture provider:
+  `UANGKU_OCR_PROVIDER=fixture UANGKU_OCR_FIXTURE_FILE=tests/fixtures/receipts/text/lawson_qris.txt`
+  when starting the API from `crates/api`.
 - Money display is the only place the symbol is applied; amounts are plain numbers end to end.

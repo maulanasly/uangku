@@ -8,6 +8,9 @@ use serde_json::json;
 #[derive(Debug)]
 pub enum AppError {
     Unauthorized(String),
+    ServiceUnavailable(String),
+    BadGateway(String),
+    UnsupportedMediaType(String),
     TooManyRequests(u64),
     NotFound(&'static str),
     Validation(String),
@@ -45,6 +48,24 @@ impl IntoResponse for AppError {
         };
         let (status, code, message) = match self {
             Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
+            Self::UnsupportedMediaType(message) => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                message,
+            ),
+            Self::ServiceUnavailable(message) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
+            }
+            Self::BadGateway(detail) => {
+                // Provider detail is useful in logs, not to clients.
+                tracing::warn!(%detail, "OCR provider failed");
+                (
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_failed",
+                    "the OCR provider failed; try again or enter the transaction by hand"
+                        .to_string(),
+                )
+            }
             Self::TooManyRequests(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",

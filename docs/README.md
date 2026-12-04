@@ -16,6 +16,7 @@ on a small VPS.
 - [ADR-0003: Server-side OCR and secrets](adr/0003-server-side-ocr-and-secrets.md)
 - [ADR-0004: Embed the SPA in the API binary](adr/0004-embed-spa-in-api-binary.md)
 - [ADR-0005: Version monthly budgets by effective month](adr/0005-versioned-monthly-budgets.md)
+- [ADR-0006: Local OCR first, vision model as fallback](adr/0006-local-ocr-with-llm-fallback.md)
 
 ## Document status
 

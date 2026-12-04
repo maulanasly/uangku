@@ -1,5 +1,6 @@
 import type {
 	Budget,
+	ReceiptParseResult,
 	Category,
 	Spending,
 	Transaction,
@@ -100,6 +101,27 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 				'DELETE',
 				`/api/budgets/${encodeURIComponent(categoryId)}${buildQuery({ month })}`
 			),
+
+		parseReceipt: async (file: File): Promise<ReceiptParseResult> => {
+			const form = new FormData();
+			form.set('image', file, file.name || 'receipt.jpg');
+			const response = await fetchFn(`${base}/api/receipts/parse`, {
+				method: 'POST',
+				credentials: 'include',
+				body: form
+			});
+			const text = await response.text();
+			const data = text ? JSON.parse(text) : null;
+			if (!response.ok) {
+				const error = data?.error;
+				throw new ApiError(
+					response.status,
+					error?.code ?? 'unknown',
+					error?.message ?? `Request failed (${response.status})`
+				);
+			}
+			return data as ReceiptParseResult;
+		},
 
 		spending: (from: string, to: string) =>
 			request<Spending>('GET', `/api/analytics/spending${buildQuery({ from, to })}`)

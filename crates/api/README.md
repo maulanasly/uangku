@@ -17,6 +17,12 @@ Configuration (environment variables):
 | `UANGKU_BIND` | `127.0.0.1:8080` | Listen address |
 | `UANGKU_CORS_ORIGIN` | `http://localhost:5173` | Allowed browser origin (not needed behind the dev proxy / Caddy) |
 | `UANGKU_SECURE_COOKIES` | unset | Set to `0` to omit `Secure` from the session cookie (plain-HTTP local testing only) |
+| `UANGKU_OCR_PROVIDER` | `auto` | `auto` (local, then LLM), `local`, `llm`, or `fixture` |
+| `UANGKU_OCR_LOCAL_URL` | `http://127.0.0.1:8090` | RapidOCR sidecar (see `ocr/`) |
+| `UANGKU_LLM_BASE_URL` | unset | OpenAI-compatible API root, e.g. `https://api.openai.com/v1` |
+| `UANGKU_LLM_API_KEY` | unset | Bearer token for that API |
+| `UANGKU_LLM_MODEL` | `gpt-4o-mini` | Vision model name |
+| `UANGKU_OCR_FIXTURE_TEXT` / `_FILE` | unset | Used by `fixture` mode for tests and the browser click-through |
 | `UANGKU_TRUST_PROXY` | unset | Set to `1` behind a proxy that overwrites `X-Forwarded-For` (Caddy does), so rate limiting sees real client addresses. Leave unset when clients reach the API directly, or they can spoof the header |
 | `RUST_LOG` | `uangku_api=info,tower_http=info` | Log filter |
 
@@ -34,6 +40,21 @@ process serves both the app and `/api` (ADR-0004). Fingerprinted assets are cach
 `immutable`; unknown non-API paths return `index.html` for client-side routing; unknown
 `/api/*` paths stay JSON 404. Without the feature, the API only serves JSON (use Vite's
 proxy in development).
+
+## Receipt OCR
+
+`/api/receipts/parse` runs the OCR pipeline and returns a draft; nothing is saved until the
+client posts the reviewed transaction.
+
+- Provider: `auto` calls the local RapidOCR sidecar (`ocr/`), and falls back to an
+  OpenAI-compatible vision model when `UANGKU_LLM_*` is set and the local text has no total.
+  `local` and `llm` force one path; `fixture` replays text for tests.
+- Uploads are authenticated, capped at 8 MB, and typed by magic bytes, not by the declared
+  content type. The per-account quota is 30 parses per hour (429 with `Retry-After`).
+- The parser (`src/receipt_parser.rs`) is ported from the Flutter `ReceiptParser` and shares
+  its fixtures in `tests/fixtures/receipts/text`; `tests/fixtures/receipts/*.jpg` are real
+  photos used to check the local engine.
+- Provider failures return `502` with a generic message; the detail is logged, never echoed.
 
 ## Budget history
 
@@ -77,6 +98,7 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | POST | `/api/auth/logout` | Deletes the session and clears the cookie |
 | GET | `/api/auth/me` | Current user with `currency` and `theme` |
 | PATCH | `/api/auth/me` | `{currency?, theme?}`; currency is one of `$ Rp € £ ¥`, theme is `system`, `light`, or `dark` |
+| POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB). Returns `{provider, receipt}` with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
 | GET, POST | `/api/categories` | |
 | PATCH, DELETE | `/api/categories/{id}` | Delete returns `409` while transactions or budgets reference it |
