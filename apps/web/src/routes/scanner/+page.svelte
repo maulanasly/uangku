@@ -1,0 +1,324 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { api } from '#lib/api.js';
+	import TransactionForm from '#lib/components/TransactionForm.svelte';
+	import { currency } from '#lib/currency.svelte.js';
+	import { formatMoney } from '#lib/format.js';
+	import type {
+		Category,
+		ReceiptDraft,
+		ReceiptParseResult,
+		Transaction,
+		TransactionInput
+	} from '#lib/types.js';
+
+	const MAX_MB = 8;
+
+	let categories = $state<Category[]>([]);
+	let categoriesError = $state<string | null>(null);
+	let file = $state<File | null>(null);
+	let previewUrl = $state<string | null>(null);
+	let parsing = $state(false);
+	let saving = $state(false);
+	let error = $state<string | null>(null);
+	let result = $state<ReceiptParseResult | null>(null);
+	let rawOpen = $state(false);
+
+	const providerLabel = $derived(
+		result === null
+			? ''
+			: result.provider === 'local'
+				? 'Read on this server'
+				: result.provider === 'llm'
+					? 'Read by the configured vision model'
+					: 'Read from a test fixture'
+	);
+
+	$effect(() => {
+		api
+			.listCategories()
+			.then((list) => (categories = list))
+			.catch((e) => (categoriesError = e instanceof Error ? e.message : String(e)));
+	});
+
+	// Free the object URL when it is replaced or the page unmounts.
+	$effect(() => {
+		const url = previewUrl;
+		return () => {
+			if (url) URL.revokeObjectURL(url);
+		};
+	});
+
+	function choose(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const picked = input.files?.[0] ?? null;
+		error = null;
+		result = null;
+		if (picked && picked.size > MAX_MB * 1024 * 1024) {
+			error = `That image is larger than ${MAX_MB} MB. Take a smaller photo.`;
+			file = null;
+			previewUrl = null;
+			return;
+		}
+		file = picked;
+		previewUrl = picked ? URL.createObjectURL(picked) : null;
+	}
+
+	async function read() {
+		if (!file) return;
+		parsing = true;
+		error = null;
+		result = null;
+		try {
+			result = await api.parseReceipt(file);
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			parsing = false;
+		}
+	}
+
+	/** Shapes a parsed receipt into the transaction form's initial state. */
+	function toDraft(receipt: ReceiptDraft): Transaction {
+		const category =
+			categories.find((c) => c.id === 'cat_food')?.id ?? categories[0]?.id ?? '';
+		const itemSum = receipt.items.reduce((sum, item) => sum + item.total, 0);
+		return {
+			id: 'draft',
+			date: receipt.date ?? new Date().toISOString(),
+			amount: receipt.amount ?? itemSum,
+			category,
+			merchant: receipt.merchant ?? '',
+			note: '',
+			receiptImagePath: null,
+			type: 'expense',
+			items: receipt.items.map((item, index) => ({
+				id: `draft-${index}`,
+				transactionId: 'draft',
+				name: item.name,
+				quantity: item.quantity,
+				unitPrice: item.unitPrice,
+				weight: item.weight,
+				total: item.total,
+				position: index
+			}))
+		};
+	}
+
+	const draft = $derived(result ? toDraft(result.receipt) : null);
+
+	async function save(input: TransactionInput) {
+		saving = true;
+		error = null;
+		try {
+			await api.createTransaction(input);
+			await goto('/transactions');
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
+	}
+</script>
+
+<svelte:head><title>Scan receipt · Uangku</title></svelte:head>
+
+<div class="page-header">
+	<h1>Scan receipt</h1>
+	<a href="/transactions/new">Enter it by hand instead</a>
+</div>
+
+{#if categoriesError}
+	<p class="error" role="alert">Could not load your categories: {categoriesError}</p>
+{/if}
+
+<section class="card upload" aria-labelledby="upload-title">
+	<h2 id="upload-title">Photo of the receipt</h2>
+	<p class="muted">
+		Fill the frame with the receipt, keep it flat, and avoid shadows. The image is read on the
+		server; if local OCR cannot make sense of it, it is sent to the configured vision model.
+	</p>
+	<label class="picker">
+		Choose a photo
+		<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange={choose} />
+	</label>
+
+	{#if previewUrl}
+		<img class="preview" src={previewUrl} alt="The receipt you chose" />
+	{/if}
+
+	<div class="actions">
+		<button class="primary" onclick={read} disabled={!file || parsing}>
+			{parsing ? 'Reading the receipt…' : 'Read receipt'}
+		</button>
+		{#if file}
+			<span class="muted">{(file.size / 1024).toFixed(0)} KB</span>
+		{/if}
+	</div>
+</section>
+
+{#if error}
+	<p class="error" role="alert">
+		{error}
+		{#if file}
+			<button onclick={read}>Try again</button>
+		{/if}
+	</p>
+{/if}
+
+{#if result && draft}
+	<section class="card" aria-labelledby="review-title">
+		<h2 id="review-title">Check what was read</h2>
+		<p class="source muted">
+			<span class="badge">{providerLabel}</span>
+			{#if result.receipt.receiptId}· receipt {result.receipt.receiptId}{/if}
+			{#if result.receipt.paymentMethod}· paid by {result.receipt.paymentMethod}{/if}
+			{#if result.receipt.storeAddress}· {result.receipt.storeAddress}{/if}
+		</p>
+
+		{#if result.receipt.reconciliationWarning}
+			<p class="warning" role="status">{result.receipt.reconciliationWarning}</p>
+		{/if}
+
+		{#if result.receipt.items.length === 0}
+			<p class="warning" role="status">
+				No line items were found. Check the amount and add items by hand if you need them.
+			</p>
+		{/if}
+
+		<dl class="summary money">
+			<div><dt>Total</dt><dd>{formatMoney(draft.amount, currency.symbol)}</dd></div>
+			{#if result.receipt.subtotal != null}
+				<div><dt>Subtotal</dt><dd>{formatMoney(result.receipt.subtotal, currency.symbol)}</dd></div>
+			{/if}
+			{#if result.receipt.totalDiscount != null}
+				<div>
+					<dt>Discount</dt>
+					<dd>{formatMoney(result.receipt.totalDiscount, currency.symbol)}</dd>
+				</div>
+			{/if}
+			{#if result.receipt.changeDue != null}
+				<div><dt>Change</dt><dd>{formatMoney(result.receipt.changeDue, currency.symbol)}</dd></div>
+			{/if}
+		</dl>
+
+		{#if result.receipt.rawText}
+			<details bind:open={rawOpen}>
+				<summary>Text read from the image</summary>
+				<pre>{result.receipt.rawText}</pre>
+			</details>
+		{/if}
+	</section>
+
+	{#key result}
+		<TransactionForm
+			{categories}
+			initial={draft}
+			deriveAmountFromItems={false}
+			submitting={saving}
+			{error}
+			onsubmit={save}
+			oncancel={() => goto('/transactions')}
+		/>
+	{/key}
+{/if}
+
+<style>
+	.upload {
+		display: grid;
+		gap: 0.75rem;
+		margin-bottom: 1rem;
+	}
+
+	.upload h2 {
+		margin: 0;
+	}
+
+	.picker {
+		display: grid;
+		gap: 0.25rem;
+		font-weight: 600;
+		max-width: 22rem;
+	}
+
+	.picker input {
+		font-weight: 400;
+		padding: 0.4rem;
+		background: var(--surface);
+	}
+
+	.preview {
+		max-width: min(100%, 360px);
+		max-height: 360px;
+		object-fit: contain;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
+		background: var(--surface-alt);
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.source {
+		margin: 0 0 0.75rem;
+		font-size: 0.9rem;
+	}
+
+	.badge {
+		display: inline-block;
+		padding: 0.15rem 0.5rem;
+		border-radius: var(--radius-chip);
+		background: var(--selected);
+		color: var(--text);
+		font-size: 0.8rem;
+	}
+
+	.warning {
+		margin: 0 0 0.75rem;
+		padding: 0.6rem 0.8rem;
+		border: 1px solid var(--pace);
+		border-radius: var(--radius-input);
+		background: var(--surface);
+	}
+
+	.summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+		margin: 0 0 0.75rem;
+	}
+
+	.summary dt {
+		font-size: 0.8rem;
+		color: var(--muted);
+	}
+
+	.summary dd {
+		margin: 0;
+		font-weight: 600;
+	}
+
+	details {
+		margin-bottom: 0.75rem;
+	}
+
+	summary {
+		cursor: pointer;
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+	}
+
+	pre {
+		overflow-x: auto;
+		background: var(--surface-alt);
+		padding: 0.75rem;
+		border-radius: var(--radius-input);
+		font-size: 0.8rem;
+		line-height: 1.5;
+	}
+</style>

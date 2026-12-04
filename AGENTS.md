@@ -39,7 +39,8 @@ There is no `.env.example`; create `.env` manually before running.
 - `apps/web`: SvelteKit 3 / Svelte 5 SPA. `npm run check`, `npm test`, `npm run build` (run inside `apps/web`). Import `src/lib` via `#lib/<file>.js` (explicit extension required).
 - CI is split by path: `.github/workflows/web.yml` runs only for `apps/web/**` and `crates/**`; `build.yml` (Flutter Android/iOS) skips PRs that only touch web, `crates/**`, `deploy/**`, `docs/**`, or `*.md`. Keep those `paths` / `paths-ignore` lists in sync when adding directories.
 - For any UI work in `apps/web`, read `DESIGN.md` first: palette tokens (with measured contrast), radii, the pace-marker motif, and copy rules (no em dashes, states name cause and next action). Don't add colours outside its tokens.
-- Browser click-through: start the API with `--features embed-web` on a fresh database, then `BASE=http://127.0.0.1:8080 npm run e2e` in `apps/web`. It registers and signs in several times, so restart the server between runs or the login rate limit (10 per 5 minutes) trips.
+- Receipt OCR: `crates/api/src/receipt_parser.rs` is a port of `lib/core/utils/receipt_parser.dart`. Change both together and keep `crates/api/tests/fixtures/receipts/text` in sync with `test/fixtures`. Provider code is `crates/api/src/ocr.rs`; the local engine is the Python sidecar in `ocr/`.
+- Browser click-through: start the API with `--features embed-web` on a fresh database, then `BASE=http://127.0.0.1:8080 npm run e2e` in `apps/web`. The scan step needs `UANGKU_OCR_PROVIDER=fixture UANGKU_OCR_FIXTURE_FILE=tests/fixtures/receipts/text/lawson_qris.txt` (paths relative to `crates/api`). It registers and signs in several times, so restart the server between runs or the login rate limit (10 per 5 minutes) trips.
 - The root `web/` directory belongs to Flutter web; don't put the Svelte app there. Plan and ADRs are in `docs/`.
 
 ## Lint rules that bite

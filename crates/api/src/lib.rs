@@ -3,7 +3,9 @@ pub mod backup;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod ocr;
 pub mod rate_limit;
+pub mod receipt_parser;
 pub mod routes;
 
 #[cfg(feature = "embed-web")]
@@ -23,6 +25,9 @@ pub struct AppState {
     pub auth_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
     pub trust_proxy: bool,
     pub secure_cookies: bool,
+    pub ocr: std::sync::Arc<crate::ocr::OcrService>,
+    /// Receipt parses: 30 per hour per account, on top of the IP-based auth limit.
+    pub ocr_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
 }
 
 impl AppState {
@@ -36,6 +41,11 @@ impl AppState {
             )),
             trust_proxy: false,
             secure_cookies: true,
+            ocr: std::sync::Arc::new(crate::ocr::OcrService::disabled()),
+            ocr_limit: std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
+                30,
+                std::time::Duration::from_secs(60 * 60),
+            )),
         }
     }
 
@@ -43,8 +53,14 @@ impl AppState {
         Self {
             trust_proxy: config.trust_proxy,
             secure_cookies: config.secure_cookies,
+            ocr: std::sync::Arc::new(crate::ocr::OcrService::from_env()),
             ..Self::new(pool)
         }
+    }
+
+    pub fn with_ocr(mut self, ocr: crate::ocr::OcrService) -> Self {
+        self.ocr = std::sync::Arc::new(ocr);
+        self
     }
 }
 

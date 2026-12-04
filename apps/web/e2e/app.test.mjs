@@ -3,7 +3,12 @@
 //   BASE=http://127.0.0.1:8080 CHROME=/usr/bin/google-chrome npm run e2e
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+
+const receiptPhoto = fileURLToPath(
+	new URL('../../../crates/api/tests/fixtures/receipts/lawson_qris.jpg', import.meta.url)
+);
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8080';
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
@@ -162,6 +167,25 @@ describe('uangku web', () => {
 		await page.locator('.row', { hasText: 'Income' }).waitFor();
 	});
 
+	it('reads a receipt photo, reviews the draft, and saves it', async () => {
+		await visit('/scanner');
+		await page.setInputFiles('input[type=file]', receiptPhoto);
+		await page.getByRole('button', { name: 'Read receipt' }).click();
+		await page.getByRole('heading', { name: 'Check what was read' }).waitFor();
+
+		const review = await page.locator('section').nth(1).textContent();
+		assert.match(review, /Read from a test fixture/);
+		assert.match(review, /‑?\s*Rp13K|Rp13K/);
+		assert.match(review, /LW S CARB TRFLE/);
+		assert.match(await page.textContent('body'), /Text read from the image/);
+
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		const row = page.locator('.row', { hasText: 'PT. LANCAR WIGUNA SEJAHTERA' });
+		await row.waitFor();
+		assert.match(await row.textContent(), /Rp13K/);
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();
@@ -172,7 +196,8 @@ describe('uangku web', () => {
 			'/analytics',
 			'/budgets',
 			'/categories',
-			'/settings'
+			'/settings',
+			'/scanner'
 		]) {
 			await visit(path);
 			await page.waitForLoadState('networkidle');
@@ -183,7 +208,7 @@ describe('uangku web', () => {
 			assert.equal(await page.locator('h1').count(), 1, `${path} has one h1`);
 			titles.add(await page.title());
 		}
-		assert.equal(titles.size, 7, 'every page has its own title');
+		assert.equal(titles.size, 8, 'every page has its own title');
 		await page.setViewportSize({ width: 1000, height: 800 });
 	});
 

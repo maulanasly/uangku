@@ -145,6 +145,15 @@ pub async fn sibling(client: &Authed, email: &str) -> Authed {
     }
 }
 
+/// A client whose OCR provider replays `text` instead of calling a network service.
+pub async fn client_with_ocr(text: &str) -> Authed {
+    let pool = db::connect("sqlite::memory:", 1).await.unwrap();
+    let state = test_state(pool.clone()).with_ocr(uangku_api::ocr::OcrService::with_fixture(text));
+    let app = uangku_api::app(state, ORIGIN);
+    let token = register_token(&app, EMAIL, PASSWORD).await;
+    Authed { app, pool, token }
+}
+
 pub async fn call(
     client: &Authed,
     method: Method,

@@ -1,0 +1,24 @@
+[Unit]
+Description=Uangku receipt OCR sidecar (RapidOCR)
+Documentation=https://github.com/maulanasly/uangku/blob/master/ocr/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=uangku
+Group=uangku
+WorkingDirectory=/opt/uangku/ocr
+# Bound to localhost on purpose: no authentication, only the API may call it.
+ExecStart=/opt/uangku/venv-ocr/bin/python server.py --host 127.0.0.1 --port 8090
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/tmp
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

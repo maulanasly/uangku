@@ -64,7 +64,10 @@
 
 <div class="page-header">
 	<h1>Transactions</h1>
-	<a class="button primary" href="/transactions/new">Add transaction</a>
+	<div class="header-actions">
+		<a class="button" href="/scanner">Scan receipt</a>
+		<a class="button primary" href="/transactions/new">Add transaction</a>
+	</div>
 </div>
 
 <div class="filters card">
@@ -151,6 +154,12 @@
 {/if}
 
 <style>
+	.header-actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
 	.filters {
 		display: grid;
 		grid-template-columns: 2fr 1fr 1fr 1fr;
