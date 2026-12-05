@@ -18,6 +18,10 @@ on a small VPS.
 - [ADR-0005: Version monthly budgets by effective month](adr/0005-versioned-monthly-budgets.md)
 - [ADR-0006: Local OCR first, vision model as fallback](adr/0006-local-ocr-with-llm-fallback.md)
 
+## Research
+
+- [Baidu Unlimited-OCR](research/unlimited-ocr.md): evaluated and not adopted; see the note.
+
 ## Document status
 
 These documents are planning artifacts, not implementation specifications.
