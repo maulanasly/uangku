@@ -97,6 +97,21 @@ A separate browser app lives alongside the Flutter app: a SvelteKit frontend in
 
 Visual direction lives in [`DESIGN.md`](DESIGN.md) and follows the Flutter Airy Blue theme.
 
+### Web commands
+
+The web stack has a `Makefile`; run `make` from the repository root to list targets.
+
+| Task | Command |
+| --- | --- |
+| API and SPA together | `make dev` |
+| Lint and type-check | `make check` |
+| API and web unit tests | `make test` |
+| Browser click-through | `make e2e` |
+| Single deployable binary | `make build` |
+| Local OCR sidecar | `make install-ocr` then `make dev-ocr` |
+| Snapshot the local database | `make backup` |
+| Delete the local database | `make reset-db` |
+
 Login and registration are rate limited (10 attempts / 5 minutes per client), and
 `uangku-api --backup <dir> <keep>` writes retention-managed SQLite snapshots; see
 [`deploy/`](deploy/README.md).
