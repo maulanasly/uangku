@@ -6,7 +6,9 @@ Rust API in [`crates/api`](../../crates/api); see
 
 ## Develop
 
-Terminal 1, the API:
+From the repository root, `make dev` runs both servers, `make check` lints, `make test`
+runs the unit tests, and `make e2e` runs the browser click-through. The manual commands
+follow.
 
 ```sh
 cd crates/api && cargo run
