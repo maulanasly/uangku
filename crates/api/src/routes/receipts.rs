@@ -42,11 +42,19 @@ async fn parse(
         .map_err(AppError::TooManyRequests)?;
 
     let mut image: Option<(Vec<u8>, String)> = None;
+    // `purpose=list` marks a photo of a shopping list, not a receipt: it is parsed
+    // the same way but never kept as receipt training data.
+    let mut receipt = true;
     while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|e| AppError::validation(format!("malformed upload: {e}")))?
     {
+        if field.name() == Some("purpose") {
+            let value = field.text().await.unwrap_or_default();
+            receipt = value.trim() != "list";
+            continue;
+        }
         if field.name() != Some("image") {
             continue;
         }
@@ -78,7 +86,11 @@ async fn parse(
 
     // Capture is best effort: a full disk must not cost the user their draft.
     let mut scan_id = None;
-    if let Some(capture) = state.scan_capture.as_ref().filter(|c| c.enabled_for(&user)) {
+    if let Some(capture) = state
+        .scan_capture
+        .as_ref()
+        .filter(|c| receipt && c.enabled_for(&user))
+    {
         match capture
             .record(&state.pool, &user, bytes, &mime, &outcome)
             .await
