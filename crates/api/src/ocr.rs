@@ -326,8 +326,7 @@ impl OcrService {
             .read(bytes, mime)
             .await
             .map_err(AppError::BadGateway)?;
-        let mut data = text_to_receipt(&text);
-        data.raw_text = Some(text);
+        let data = receipt_from_local(&text, &raw);
         Ok((data, raw))
     }
 
@@ -364,6 +363,109 @@ fn llm_from_env() -> Option<LlmOcr> {
         .filter(|v| !v.is_empty())?;
     let model = env::var("UANGKU_LLM_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into());
     Some(LlmOcr::new(&base, &key, &model))
+}
+
+/// Parses a local engine response, preferring rows rebuilt from line boxes over the
+/// engine's own line order. Falls back to `text` when the response has no boxes.
+pub fn receipt_from_local(text: &str, raw: &Value) -> ReceiptData {
+    let rows = raw
+        .get("lines")
+        .and_then(Value::as_array)
+        .and_then(|lines| text_from_boxes(lines))
+        .unwrap_or_else(|| text.to_string());
+    let mut data = text_to_receipt(&rows);
+    data.raw_text = Some(rows);
+    data
+}
+
+struct Fragment<'a> {
+    text: &'a str,
+    left: f64,
+    center_x: f64,
+    center_y: f64,
+    height: f64,
+    /// Slope of the top edge, used to estimate how tilted the photo is.
+    slope: Option<f64>,
+}
+
+fn fragment(line: &Value) -> Option<Fragment<'_>> {
+    let text = line.get("text")?.as_str()?.trim();
+    let points: Vec<(f64, f64)> = line
+        .get("box")?
+        .as_array()?
+        .iter()
+        .map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?)))
+        .collect::<Option<_>>()?;
+    let [top_left, top_right, bottom_right, bottom_left] = points.as_slice() else {
+        return None;
+    };
+    let height = ((bottom_left.1 - top_left.1) + (bottom_right.1 - top_right.1)) / 2.0;
+    let width = top_right.0 - top_left.0;
+    if text.is_empty() || height <= 0.0 || width <= 0.0 {
+        return None;
+    }
+    Some(Fragment {
+        text,
+        left: top_left.0.min(bottom_left.0),
+        center_x: points.iter().map(|p| p.0).sum::<f64>() / 4.0,
+        center_y: points.iter().map(|p| p.1).sum::<f64>() / 4.0,
+        height,
+        // Short boxes ("1", "Rp") give noisy angles; only wide ones vote.
+        slope: (width >= 3.0 * height).then(|| (top_right.1 - top_left.1) / width),
+    })
+}
+
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    Some(values[values.len() / 2])
+}
+
+/// Rebuilds printed rows from OCR line boxes.
+///
+/// Detection engines return each column of a receipt row as a separate box
+/// (`POP MIE 75G`, `1`, `4900`, `4,900`), so their line order splits one item into
+/// four lines the parser cannot reassemble. Boxes whose vertical centres agree
+/// (after removing the photo's tilt) are joined left to right with spaces.
+/// Returns `None` when any line lacks a usable box, so callers keep the engine text.
+pub fn text_from_boxes(lines: &[Value]) -> Option<String> {
+    let fragments: Vec<Fragment> = lines.iter().map(fragment).collect::<Option<_>>()?;
+    if fragments.is_empty() {
+        return None;
+    }
+    let slope = median(fragments.iter().filter_map(|f| f.slope).collect()).unwrap_or(0.0);
+    let line_height = median(fragments.iter().map(|f| f.height).collect())?;
+    // Two boxes share a row when their levelled centres are closer than half a line.
+    let tolerance = line_height * 0.5;
+
+    let mut order: Vec<(f64, &Fragment)> = fragments
+        .iter()
+        .map(|f| (f.center_y - slope * f.center_x, f))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut rows: Vec<(f64, Vec<&Fragment>)> = Vec::new();
+    for (level, fragment) in order {
+        match rows.last_mut() {
+            Some((mean, members)) if (level - *mean).abs() <= tolerance => {
+                *mean = (*mean * members.len() as f64 + level) / (members.len() as f64 + 1.0);
+                members.push(fragment);
+            }
+            _ => rows.push((level, vec![fragment])),
+        }
+    }
+
+    Some(
+        rows.into_iter()
+            .map(|(_, mut members)| {
+                members.sort_by(|a, b| a.left.total_cmp(&b.left));
+                members.iter().map(|f| f.text).collect::<Vec<_>>().join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 fn text_to_receipt(text: &str) -> ReceiptData {

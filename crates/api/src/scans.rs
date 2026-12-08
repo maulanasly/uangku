@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, ocr::OcrOutcome};
+use crate::{auth::AuthUser, ocr::OcrOutcome, receipt_parser::ReceiptData};
 
 /// Filesystem image store. Keys are relative paths; the root is never exposed.
 #[derive(Debug, Clone)]
@@ -326,6 +326,96 @@ async fn label_for(
     let mut value = serde_json::to_value(row)?;
     value["items"] = serde_json::to_value(items)?;
     Ok(Some(value))
+}
+
+/// One stored scan re-parsed by the current pipeline.
+#[derive(Debug)]
+pub struct Replay {
+    pub id: String,
+    pub created_at: String,
+    pub before: ReceiptData,
+    pub after: ReceiptData,
+    /// The saved transaction, when the user confirmed it matches the receipt.
+    pub label: Option<Value>,
+}
+
+/// Re-parses every scan that has local OCR output, so parser and row-grouping changes
+/// can be measured against the drafts users saw and their verified labels.
+pub async fn replay(pool: &SqlitePool) -> anyhow::Result<Vec<Replay>> {
+    let scans = sqlx::query_as::<_, ScanRow>(
+        "SELECT user_id, id, created_at, image_key, image_mime, image_sha256, provider, \
+         ocr_json, parsed_json, transaction_id, verified \
+         FROM receipt_scans WHERE ocr_json IS NOT NULL ORDER BY created_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::new();
+    for scan in scans {
+        let raw: Value = serde_json::from_str(scan.ocr_json.as_deref().unwrap_or("null"))?;
+        let text = raw.get("text").and_then(Value::as_str).unwrap_or_default();
+        let label = match (&scan.transaction_id, scan.verified) {
+            (Some(transaction_id), true) => label_for(pool, &scan.user_id, transaction_id).await?,
+            _ => None,
+        };
+        out.push(Replay {
+            id: scan.id,
+            created_at: scan.created_at,
+            before: draft_from_json(&scan.parsed_json),
+            after: crate::ocr::receipt_from_local(text, &raw),
+            label,
+        });
+    }
+    Ok(out)
+}
+
+fn draft_from_json(json: &str) -> ReceiptData {
+    // Stored drafts use the API's camelCase shape; read back the fields we score.
+    let value: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    let mut data = ReceiptData {
+        merchant: value["merchant"].as_str().map(str::to_string),
+        amount: value["amount"].as_f64(),
+        ..ReceiptData::default()
+    };
+    if let Some(items) = value["items"].as_array() {
+        data.items = items
+            .iter()
+            .map(|item| crate::receipt_parser::ReceiptItem {
+                name: item["name"].as_str().unwrap_or_default().to_string(),
+                quantity: item["quantity"].as_f64().unwrap_or(1.0),
+                unit_price: item["unitPrice"].as_f64(),
+                weight: None,
+                total: item["total"].as_f64().unwrap_or(0.0),
+                item_code: None,
+                discount_amount: None,
+                status: None,
+            })
+            .collect();
+    }
+    data
+}
+
+/// Share of labelled item totals the draft found (each label item matched once).
+pub fn item_recall(draft: &ReceiptData, label: &Value) -> Option<f64> {
+    let wanted: Vec<f64> = label["items"]
+        .as_array()?
+        .iter()
+        .filter_map(|i| i["total"].as_f64())
+        .collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut found: Vec<f64> = draft.items.iter().map(|i| i.total).collect();
+    let hits = wanted
+        .iter()
+        .filter(|w| {
+            found
+                .iter()
+                .position(|f| (f - *w).abs() < 0.5)
+                .map(|at| found.swap_remove(at))
+                .is_some()
+        })
+        .count();
+    Some(hits as f64 / wanted.len() as f64)
 }
 
 #[cfg(test)]

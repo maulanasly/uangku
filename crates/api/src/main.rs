@@ -13,6 +13,8 @@ Usage:
                                       (default keep: 7, newest kept)
   uangku-api --export-scans <dir>     Write captured receipt scans as labels.jsonl
                                       plus images/ for training, then exit
+  uangku-api --replay-scans           Re-parse captured scans with the current pipeline
+                                      and compare with the saved drafts and labels
   uangku-api --help
   uangku-api --version
 
@@ -85,6 +87,11 @@ async fn main() -> anyhow::Result<()> {
                 );
                 return Ok(());
             }
+            "--replay-scans" => {
+                let pool = db::connect(&config.database_url, 1).await?;
+                print_replay(&scans::replay(&pool).await?);
+                return Ok(());
+            }
             other => anyhow::bail!("unknown argument '{other}'; see --help"),
         }
     }
@@ -101,6 +108,64 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+fn print_replay(replays: &[scans::Replay]) {
+    let money = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.0}"));
+    let mut recall = Vec::new();
+    let mut totals_right = 0;
+    for r in replays {
+        println!("scan {} ({})", r.id, r.created_at);
+        println!(
+            "  before: {} items, total {}, merchant {:?}",
+            r.before.items.len(),
+            money(r.before.amount),
+            r.before.merchant.as_deref().unwrap_or("-")
+        );
+        println!(
+            "  now:    {} items, total {}, merchant {:?}",
+            r.after.items.len(),
+            money(r.after.amount),
+            r.after.merchant.as_deref().unwrap_or("-")
+        );
+        for item in &r.after.items {
+            println!(
+                "          {} x{} = {:.0}",
+                item.name, item.quantity, item.total
+            );
+        }
+        if let Some(label) = &r.label {
+            let items = label["items"].as_array().map_or(0, Vec::len);
+            println!(
+                "  label:  {items} items, total {}, merchant {:?}",
+                money(label["amount"].as_f64()),
+                label["merchant"].as_str().unwrap_or("-")
+            );
+            if let Some(found) = scans::item_recall(&r.after, label) {
+                recall.push(found);
+            }
+            if r.after
+                .amount
+                .zip(label["amount"].as_f64())
+                .is_some_and(|(a, b)| (a - b).abs() < 0.5)
+            {
+                totals_right += 1;
+            }
+        }
+    }
+    let labelled = replays.iter().filter(|r| r.label.is_some()).count();
+    println!(
+        "\n{} scans replayed, {labelled} with verified labels",
+        replays.len()
+    );
+    if labelled > 0 {
+        let mean = recall.iter().sum::<f64>() / recall.len().max(1) as f64;
+        println!("  total correct: {totals_right}/{labelled}");
+        println!(
+            "  item recall:   {:.0}% (labelled item totals found)",
+            mean * 100.0
+        );
+    }
 }
 
 async fn shutdown_signal() {
