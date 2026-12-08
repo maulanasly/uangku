@@ -15,6 +15,7 @@ use crate::{
     AppState,
     auth::AuthUser,
     error::{AppError, AppResult},
+    scans,
 };
 
 const DEFAULT_LIMIT: i64 = 100;
@@ -87,6 +88,11 @@ pub struct TransactionInput {
     pub kind: String,
     #[serde(default)]
     pub items: Vec<ItemInput>,
+    /// The receipt scan this transaction was saved from, if it was kept for training.
+    pub scan_id: Option<String>,
+    /// The user confirmed the saved values match the receipt.
+    #[serde(default)]
+    pub scan_verified: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -422,6 +428,12 @@ async fn create(
     .execute(&mut *tx)
     .await?;
     insert_items(&mut tx, &user.id, &id, &valid.items).await?;
+    if let Some(scan_id) = body.scan_id.as_deref().filter(|s| !s.is_empty())
+        && !scans::link(&mut tx, &user.id, scan_id, &id, body.scan_verified).await?
+    {
+        // A stale or foreign id must not block saving the transaction.
+        tracing::warn!(scan = %scan_id, "receipt scan not found or already linked");
+    }
     tx.commit().await?;
 
     Ok((

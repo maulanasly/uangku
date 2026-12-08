@@ -80,6 +80,25 @@ The sidecar binds to `127.0.0.1` and has no authentication, so never expose its 
 the vision fallback, set `UANGKU_LLM_BASE_URL`, `UANGKU_LLM_API_KEY`, and
 `UANGKU_LLM_MODEL` on the API service; without them the API only uses local OCR.
 
+### Receipt scans for training (optional)
+
+Uncomment `UANGKU_SCAN_CAPTURE_DIR` and `UANGKU_SCAN_CAPTURE_EMAILS` in
+`uangku.service` and list only your own account. Each scan from that account keeps the
+image under `/var/lib/uangku/scans` (inside the service's writable state directory, but
+separate from the database) and the OCR lines and draft in `receipt_scans`.
+
+The daily backup does not include the images. To pull them to the training machine:
+
+```bash
+sudo -u uangku env UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
+  UANGKU_SCAN_CAPTURE_DIR=/var/lib/uangku/scans \
+  /opt/uangku/uangku-api --export-scans /var/lib/uangku/export
+# then, from the training machine:
+rsync -av vps:/var/lib/uangku/export/ training-data/$(date -u +%Y%m%d)/
+```
+
+Delete the export directory on the VPS after copying; it duplicates every image.
+
 ## 4. Backups
 
 `uangku-api --backup <dir> [keep]` writes a consistent snapshot with `VACUUM INTO`

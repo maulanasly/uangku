@@ -18,6 +18,10 @@ pub struct ParseResponse {
     /// Which engine produced the draft: `local`, `llm`, or `fixture`.
     pub provider: &'static str,
     pub receipt: ReceiptData,
+    /// Set when this scan was kept for training; send it back with the saved
+    /// transaction to turn the scan into a labelled example.
+    #[serde(rename = "scanId")]
+    pub scan_id: Option<String>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -70,6 +74,23 @@ async fn parse(
     }
 
     let (bytes, mime) = image.ok_or_else(|| AppError::validation("attach an `image` file"))?;
-    let (receipt, provider) = state.ocr.parse(&bytes, &mime).await?;
-    Ok(Json(ParseResponse { provider, receipt }))
+    let outcome = state.ocr.parse_detailed(&bytes, &mime).await?;
+
+    // Capture is best effort: a full disk must not cost the user their draft.
+    let mut scan_id = None;
+    if let Some(capture) = state.scan_capture.as_ref().filter(|c| c.enabled_for(&user)) {
+        match capture
+            .record(&state.pool, &user, bytes, &mime, &outcome)
+            .await
+        {
+            Ok(id) => scan_id = Some(id),
+            Err(error) => tracing::warn!(%error, "could not keep the receipt scan"),
+        }
+    }
+
+    Ok(Json(ParseResponse {
+        provider: outcome.provider,
+        receipt: outcome.receipt,
+        scan_id,
+    }))
 }

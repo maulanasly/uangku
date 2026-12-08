@@ -22,6 +22,8 @@ Configuration (environment variables):
 | `UANGKU_LLM_BASE_URL` | unset | OpenAI-compatible API root, e.g. `https://api.openai.com/v1` |
 | `UANGKU_LLM_API_KEY` | unset | Bearer token for that API |
 | `UANGKU_LLM_MODEL` | `gpt-4o-mini` | Vision model name |
+| `UANGKU_SCAN_CAPTURE_DIR` | unset | Keep receipt scans as training data under this directory (see below) |
+| `UANGKU_SCAN_CAPTURE_EMAILS` | unset | Comma-separated accounts whose scans are kept. Capture is off unless both are set |
 | `UANGKU_OCR_FIXTURE_TEXT` / `_FILE` | unset | Used by `fixture` mode for tests and the browser click-through |
 | `UANGKU_TRUST_PROXY` | unset | Set to `1` behind a proxy that overwrites `X-Forwarded-For` (Caddy does), so rate limiting sees real client addresses. Leave unset when clients reach the API directly, or they can spoof the header |
 | `RUST_LOG` | `uangku_api=info,tower_http=info` | Log filter |
@@ -55,6 +57,31 @@ client posts the reviewed transaction.
   its fixtures in `tests/fixtures/receipts/text`; `tests/fixtures/receipts/*.jpg` are real
   photos used to check the local engine.
 - Provider failures return `502` with a generic message; the detail is logged, never echoed.
+
+## Training data capture
+
+For allow-listed accounts only (`UANGKU_SCAN_CAPTURE_EMAILS`), each parse also keeps:
+
+- the uploaded image, under `UANGKU_SCAN_CAPTURE_DIR/<user>/<yyyy-mm>/<scan>.<ext>`
+  (outside the database and outside `--backup`);
+- the local engine's lines with boxes and scores, and the draft shown to the user, in the
+  `receipt_scans` table.
+
+The parse response then carries a `scanId`. The scanner sends it back with the saved
+transaction, plus `scanVerified: true` when the user ticks "These values match the
+receipt". The saved transaction is the label, read at export time, so later edits count.
+Capture failures are logged and never fail the parse; an unknown or already linked
+`scanId` never blocks saving.
+
+```sh
+# writes <dir>/labels.jsonl and <dir>/images/, then exits
+UANGKU_SCAN_CAPTURE_DIR=/var/lib/uangku/scans uangku-api --export-scans /tmp/uangku-scans
+```
+
+Each JSONL record has `image`, `provider`, `ocr` (sidecar response), `draft` (parser
+output), `label` (the saved transaction and items, or null) and `verified`. Train on
+verified records only. Images are addressed by relative keys so the store can move to
+object storage without a schema change.
 
 ## Budget history
 
@@ -98,12 +125,12 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | POST | `/api/auth/logout` | Deletes the session and clears the cookie |
 | GET | `/api/auth/me` | Current user with `currency` and `theme` |
 | PATCH | `/api/auth/me` | `{currency?, theme?}`; currency is one of `$ Rp € £ ¥`, theme is `system`, `light`, or `dark` |
-| POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB). Returns `{provider, receipt}` with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
+| POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB). Returns `{provider, receipt, scanId}` (`scanId` is null unless training capture is on for the account) with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
 | GET, POST | `/api/categories` | |
 | PATCH, DELETE | `/api/categories/{id}` | Delete returns `409` while transactions or budgets reference it |
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |
-| POST | `/api/transactions` | Parent and `items` are written atomically |
+| POST | `/api/transactions` | Parent and `items` are written atomically. Optional `scanId` and `scanVerified` link a captured receipt scan |
 | GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
 | GET | `/api/budgets?month=YYYY-MM` | Version in force for that month (default: current UTC month), with category name |
 | PUT, DELETE | `/api/budgets/{category_id}?month=YYYY-MM` | Versioned write: the limit applies from that month onward; `DELETE` writes a tombstone so later months have no budget and earlier months are unchanged |

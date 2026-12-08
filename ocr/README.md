@@ -31,7 +31,11 @@ sidecar has no authentication.
 | Request | Response |
 | --- | --- |
 | `GET /health` | `{"status":"ok","engine":"rapidocr"}` |
-| `POST /ocr` with the image as the raw body | `{"text":"line\nline"}` |
+| `POST /ocr` with the image as the raw body | `{"text":"line\nline","lines":[{"text","box","score"}],"width","height"}` |
+
+`text` is what the parser reads. `lines` keeps each detected line's four corner points
+(pixels, clockwise from top-left) and recognition confidence; the API stores them with
+captured scans as training data (ADR-0007).
 
 Limits: 8 MB per image, one inference at a time (a 2-core box has no headroom for
 parallel bursts). No language parameter: PP-OCR's Latin model covers Indonesian.

@@ -52,7 +52,9 @@ impl LocalOcr {
         }
     }
 
-    async fn text(&self, bytes: &[u8], mime: &str) -> Result<String, String> {
+    /// Returns the joined text and the sidecar's full response (lines with boxes and
+    /// scores when the sidecar reports them).
+    async fn read(&self, bytes: &[u8], mime: &str) -> Result<(String, Value), String> {
         let response = self
             .client
             .post(&self.url)
@@ -69,10 +71,12 @@ impl LocalOcr {
             .json()
             .await
             .map_err(|e| format!("local OCR returned invalid JSON: {e}"))?;
-        body.get("text")
+        let text = body
+            .get("text")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| "local OCR returned no text".to_string())
+            .ok_or_else(|| "local OCR returned no text".to_string())?;
+        Ok((text, body))
     }
 }
 
@@ -172,6 +176,17 @@ impl FixtureOcr {
     }
 }
 
+/// Everything one parse produced, kept together so a scan can be stored for training.
+#[derive(Debug)]
+pub struct OcrOutcome {
+    pub receipt: ReceiptData,
+    /// Which engine produced `receipt`: `local`, `llm`, or `fixture`.
+    pub provider: &'static str,
+    /// The local engine's full response (text, lines, boxes, scores). Kept even when
+    /// auto mode fell back to the LLM, because those failures are the useful examples.
+    pub local_ocr: Option<Value>,
+}
+
 #[derive(Clone)]
 pub struct OcrService {
     pub mode: Mode,
@@ -234,6 +249,12 @@ impl OcrService {
 
     /// Returns the parsed draft and the provider that produced it.
     pub async fn parse(&self, bytes: &[u8], mime: &str) -> AppResult<(ReceiptData, &'static str)> {
+        let outcome = self.parse_detailed(bytes, mime).await?;
+        Ok((outcome.receipt, outcome.provider))
+    }
+
+    /// Like [`Self::parse`], also returning the local engine's raw response.
+    pub async fn parse_detailed(&self, bytes: &[u8], mime: &str) -> AppResult<OcrOutcome> {
         match self.mode {
             Mode::Fixture => {
                 let fixture = self
@@ -242,22 +263,51 @@ impl OcrService {
                     .ok_or_else(|| AppError::validation("no OCR fixture is configured"))?;
                 let mut data = text_to_receipt(&fixture.text);
                 data.raw_text = Some(fixture.text.clone());
-                Ok((data, "fixture"))
+                Ok(OcrOutcome {
+                    receipt: data,
+                    provider: "fixture",
+                    local_ocr: Some(json!({ "text": fixture.text })),
+                })
             }
-            Mode::Local => Ok((self.local_only(bytes, mime).await?, "local")),
-            Mode::Llm => Ok((self.llm_only(bytes, mime).await?, "llm")),
+            Mode::Local => {
+                let (receipt, raw) = self.local_only(bytes, mime).await?;
+                Ok(OcrOutcome {
+                    receipt,
+                    provider: "local",
+                    local_ocr: Some(raw),
+                })
+            }
+            Mode::Llm => Ok(OcrOutcome {
+                receipt: self.llm_only(bytes, mime).await?,
+                provider: "llm",
+                local_ocr: None,
+            }),
             Mode::Auto => {
+                let mut local_ocr = None;
                 if self.local.is_some() {
                     match self.local_only(bytes, mime).await {
-                        Ok(data) if !data.items.is_empty() || data.amount.is_some() => {
-                            return Ok((data, "local"));
+                        Ok((receipt, raw))
+                            if !receipt.items.is_empty() || receipt.amount.is_some() =>
+                        {
+                            return Ok(OcrOutcome {
+                                receipt,
+                                provider: "local",
+                                local_ocr: Some(raw),
+                            });
                         }
-                        Ok(_) => tracing::info!("local OCR found no total; trying the LLM"),
+                        Ok((_, raw)) => {
+                            tracing::info!("local OCR found no total; trying the LLM");
+                            local_ocr = Some(raw);
+                        }
                         Err(error) => tracing::warn!(?error, "local OCR failed; trying the LLM"),
                     }
                 }
                 if self.llm.is_some() {
-                    return Ok((self.llm_only(bytes, mime).await?, "llm"));
+                    return Ok(OcrOutcome {
+                        receipt: self.llm_only(bytes, mime).await?,
+                        provider: "llm",
+                        local_ocr,
+                    });
                 }
                 Err(AppError::ServiceUnavailable(
                     "no OCR provider is configured; set UANGKU_LLM_BASE_URL or run the local sidecar"
@@ -267,18 +317,18 @@ impl OcrService {
         }
     }
 
-    async fn local_only(&self, bytes: &[u8], mime: &str) -> AppResult<ReceiptData> {
+    async fn local_only(&self, bytes: &[u8], mime: &str) -> AppResult<(ReceiptData, Value)> {
         let local = self
             .local
             .as_ref()
             .ok_or_else(|| AppError::ServiceUnavailable("local OCR is not configured".into()))?;
-        let text = local
-            .text(bytes, mime)
+        let (text, raw) = local
+            .read(bytes, mime)
             .await
             .map_err(AppError::BadGateway)?;
         let mut data = text_to_receipt(&text);
         data.raw_text = Some(text);
-        Ok(data)
+        Ok((data, raw))
     }
 
     async fn llm_only(&self, bytes: &[u8], mime: &str) -> AppResult<ReceiptData> {

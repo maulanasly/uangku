@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
-use uangku_api::{AppState, backup, config::Config, db};
+use uangku_api::{AppState, backup, config::Config, db, scans};
 
 const HELP: &str = "\
 uangku-api — Uangku web API
@@ -11,6 +11,8 @@ Usage:
   uangku-api                          Start the server
   uangku-api --backup <dir> [keep]    Write a consistent SQLite snapshot and exit
                                       (default keep: 7, newest kept)
+  uangku-api --export-scans <dir>     Write captured receipt scans as labels.jsonl
+                                      plus images/ for training, then exit
   uangku-api --help
   uangku-api --version
 
@@ -25,6 +27,8 @@ Environment:
   UANGKU_LLM_BASE_URL   OpenAI-compatible API root, e.g. https://api.openai.com/v1
   UANGKU_LLM_API_KEY    bearer token for that API
   UANGKU_LLM_MODEL      vision model name, e.g. gpt-4o-mini
+  UANGKU_SCAN_CAPTURE_DIR     keep receipt scans as training data under this directory
+  UANGKU_SCAN_CAPTURE_EMAILS  comma-separated accounts to capture (both must be set)
   RUST_LOG              uangku_api=info,tower_http=info";
 
 #[tokio::main]
@@ -59,6 +63,26 @@ async fn main() -> anyhow::Result<()> {
                 };
                 let path = backup::create(&config.database_url, &PathBuf::from(dir), keep).await?;
                 println!("{}", path.display());
+                return Ok(());
+            }
+            "--export-scans" => {
+                let out = args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--export-scans requires a destination directory")
+                })?;
+                let root = std::env::var("UANGKU_SCAN_CAPTURE_DIR")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("set UANGKU_SCAN_CAPTURE_DIR to the scan image directory")
+                    })?;
+                let pool = db::connect(&config.database_url, 1).await?;
+                let summary =
+                    scans::export(&pool, &scans::ImageStore::new(root), &PathBuf::from(&out))
+                        .await?;
+                println!(
+                    "{out}: {} scans, {} labelled, {} verified, {} missing images",
+                    summary.scans, summary.labelled, summary.verified, summary.missing_images
+                );
                 return Ok(());
             }
             other => anyhow::bail!("unknown argument '{other}'; see --help"),

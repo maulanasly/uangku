@@ -23,6 +23,8 @@
 	let error = $state<string | null>(null);
 	let result = $state<ReceiptParseResult | null>(null);
 	let rawOpen = $state(false);
+	/** Only confirmed scans become training labels; unchecked by default on purpose. */
+	let scanVerified = $state(false);
 
 	const providerLabel = $derived(
 		result === null
@@ -69,6 +71,7 @@
 		parsing = true;
 		error = null;
 		result = null;
+		scanVerified = false;
 		try {
 			result = await api.parseReceipt(file);
 		} catch (e) {
@@ -111,7 +114,8 @@
 		saving = true;
 		error = null;
 		try {
-			await api.createTransaction(input);
+			const scanId = result?.scanId;
+			await api.createTransaction(scanId ? { ...input, scanId, scanVerified } : input);
 			await goto('/transactions');
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -219,7 +223,22 @@
 			{error}
 			onsubmit={save}
 			oncancel={() => goto('/transactions')}
-		/>
+		>
+			{#snippet beforeActions()}
+				{#if result?.scanId}
+					<label class="verify">
+						<input type="checkbox" bind:checked={scanVerified} />
+						<span>
+							These values match the receipt
+							<span class="muted">
+								This scan is kept on the server as training data. Tick this after fixing the
+								fields so it can be used as a correct example.
+							</span>
+						</span>
+					</label>
+				{/if}
+			{/snippet}
+		</TransactionForm>
 	{/key}
 {/if}
 
@@ -311,6 +330,27 @@
 		min-height: 44px;
 		display: flex;
 		align-items: center;
+	}
+
+	.verify {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.6rem;
+		min-height: 44px;
+		font-weight: 600;
+	}
+
+	.verify input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin-top: 0.1rem;
+		flex: none;
+	}
+
+	.verify .muted {
+		display: block;
+		font-weight: 400;
+		font-size: 0.85rem;
 	}
 
 	pre {

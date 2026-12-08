@@ -18,7 +18,8 @@ from rapidocr import RapidOCR
 
 MAX_BYTES = 8 * 1024 * 1024
 # One inference at a time: a 2-core VPS has no room for parallel OCR bursts.
-_engine_lock = threading.Lock()
+# Re-entrant: `extract` holds it while `engine()` may take it again on a cold start.
+_engine_lock = threading.RLock()
 _engine: RapidOCR | None = None
 
 
@@ -31,7 +32,14 @@ def engine() -> RapidOCR:
     return _engine
 
 
-def extract_text(data: bytes) -> str:
+def extract(data: bytes) -> dict:
+    """Returns the joined text plus each detected line with its box and confidence.
+
+    `text` is what the receipt parser reads. `lines` keeps the geometry the text
+    alone loses (which price sits on which row), for training data and future
+    row grouping. Boxes are four [x, y] corners in image pixels, clockwise from
+    top-left; `width` and `height` are the decoded image size.
+    """
     suffix = ".png" if data.startswith(b"\x89PNG") else ".jpg"
     path = None
     try:
@@ -40,8 +48,29 @@ def extract_text(data: bytes) -> str:
             path = handle.name
         with _engine_lock:
             result = engine()(path)
-        lines = [line.strip() for line in (result.txts or []) if line and line.strip()]
-        return "\n".join(lines)
+        txts = result.txts or ()
+        boxes = result.boxes if result.boxes is not None else [None] * len(txts)
+        scores = result.scores or [None] * len(txts)
+        lines = []
+        for text, box, score in zip(txts, boxes, scores):
+            if not text or not text.strip():
+                continue
+            lines.append(
+                {
+                    "text": text.strip(),
+                    "box": [[round(float(x), 1), round(float(y), 1)] for x, y in box]
+                    if box is not None
+                    else None,
+                    "score": round(float(score), 4) if score is not None else None,
+                }
+            )
+        height, width = (result.img.shape[:2]) if result.img is not None else (None, None)
+        return {
+            "text": "\n".join(line["text"] for line in lines),
+            "lines": lines,
+            "width": width,
+            "height": height,
+        }
     finally:
         if path and os.path.exists(path):
             os.unlink(path)
@@ -77,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         data = self.rfile.read(length)
         try:
-            self._send(200, {"text": extract_text(data)})
+            self._send(200, extract(data))
         except Exception as error:  # noqa: BLE001 - reported to the API as a provider error
             self._send(500, {"error": f"OCR failed: {error}"})
 
