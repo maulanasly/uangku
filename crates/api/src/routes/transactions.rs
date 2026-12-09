@@ -284,7 +284,7 @@ fn assemble(row: TransactionRow, items: Vec<TransactionItem>) -> Transaction {
     }
 }
 
-async fn fetch(pool: &SqlitePool, user_id: &str, id: &str) -> AppResult<Transaction> {
+pub(crate) async fn fetch(pool: &SqlitePool, user_id: &str, id: &str) -> AppResult<Transaction> {
     let row = sqlx::query_as::<_, TransactionRow>(
         "SELECT id, date, amount, category, merchant, note, receipt_image_path, \
          type AS kind FROM transactions WHERE user_id = ? AND id = ?",
@@ -393,6 +393,23 @@ async fn create(
     user: AuthUser,
     Json(body): Json<TransactionInput>,
 ) -> AppResult<(StatusCode, Json<Transaction>)> {
+    let mut tx = state.pool.begin().await?;
+    let id = insert(&mut tx, &user.id, body).await?;
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch(&state.pool, &user.id, &id).await?),
+    ))
+}
+
+/// Validates and inserts a transaction with its items inside the caller's database
+/// transaction, so other writes (shopping list checkout) can commit with it atomically.
+pub(crate) async fn insert(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    body: TransactionInput,
+) -> AppResult<String> {
     let id = match body.id.as_deref().map(str::trim) {
         Some("") => return Err(AppError::validation("id must not be empty")),
         Some(id) => id.to_string(),
@@ -409,14 +426,13 @@ async fn create(
         items: body.items,
     })?;
 
-    let mut tx = state.pool.begin().await?;
-    ensure_category(&mut tx, &user.id, &valid.category).await?;
+    ensure_category(conn, user_id, &valid.category).await?;
     sqlx::query(
         "INSERT INTO transactions \
          (user_id, id, date, amount, category, merchant, note, receipt_image_path, type) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&user.id)
+    .bind(user_id)
     .bind(&id)
     .bind(&valid.date)
     .bind(valid.amount)
@@ -425,21 +441,16 @@ async fn create(
     .bind(&valid.note)
     .bind(&valid.receipt_image_path)
     .bind(&valid.kind)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    insert_items(&mut tx, &user.id, &id, &valid.items).await?;
+    insert_items(conn, user_id, &id, &valid.items).await?;
     if let Some(scan_id) = body.scan_id.as_deref().filter(|s| !s.is_empty())
-        && !scans::link(&mut tx, &user.id, scan_id, &id, body.scan_verified).await?
+        && !scans::link(conn, user_id, scan_id, &id, body.scan_verified).await?
     {
         // A stale or foreign id must not block saving the transaction.
         tracing::warn!(scan = %scan_id, "receipt scan not found or already linked");
     }
-    tx.commit().await?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(fetch(&state.pool, &user.id, &id).await?),
-    ))
+    Ok(id)
 }
 
 async fn update(

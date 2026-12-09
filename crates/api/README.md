@@ -125,13 +125,18 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | POST | `/api/auth/logout` | Deletes the session and clears the cookie |
 | GET | `/api/auth/me` | Current user with `currency` and `theme` |
 | PATCH | `/api/auth/me` | `{currency?, theme?}`; currency is one of `$ Rp € £ ¥`, theme is `system`, `light`, or `dark` |
-| POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB). Returns `{provider, receipt, scanId}` (`scanId` is null unless training capture is on for the account) with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
+| POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB), optional `purpose=list` for shopping list photos (never kept as training data). Returns `{provider, receipt, scanId}` (`scanId` is null unless training capture is on for the account) with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
 | GET, POST | `/api/categories` | |
 | PATCH, DELETE | `/api/categories/{id}` | Delete returns `409` while transactions or budgets reference it |
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |
 | POST | `/api/transactions` | Parent and `items` are written atomically. Optional `scanId` and `scanVerified` link a captured receipt scan |
 | GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
+| GET, POST | `/api/shopping-lists` | List summaries (open first, newest first) with `itemCount`, `checkedCount`, `estimatedTotal`; `POST {name, items?}` |
+| GET, PATCH, DELETE | `/api/shopping-lists/{id}` | Detail with items in order; `PATCH {name?, completed?}`; delete cascades to items |
+| POST | `/api/shopping-lists/{id}/items` | `{items: [{name, quantity?, unitPrice?, total?}]}`, appended after the last position. A priced line's total is quantity × unit price; an unpriced one keeps `total` |
+| PATCH, DELETE | `/api/shopping-lists/{id}/items/{itemId}` | `PATCH {name?, quantity?, unitPrice?, total?, checked?}` (`unitPrice: null` clears it); both return the updated list |
+| POST | `/api/shopping-lists/{id}/checkout` | `{itemIds, transaction}`: saves the transaction, removes those items, and completes the list when it is empty, in one database transaction. `409` if an item is gone |
 | GET | `/api/budgets?month=YYYY-MM` | Version in force for that month (default: current UTC month), with category name |
 | PUT, DELETE | `/api/budgets/{category_id}?month=YYYY-MM` | Versioned write: the limit applies from that month onward; `DELETE` writes a tombstone so later months have no budget and earlier months are unchanged |
 | GET | `/api/analytics/spending?from=YYYY-MM-DD&to=YYYY-MM-DD` | Inclusive `to`; daily buckets for ≤60 days, monthly otherwise; zero-filled gaps; expense rows only; `previousTotal` for the preceding equal-length window |

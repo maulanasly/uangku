@@ -186,6 +186,58 @@ describe('uangku web', () => {
 		assert.match(await row.textContent(), /Rp13K/);
 	});
 
+	it('plans a shopping list, ticks items off, and turns them into one expense', async () => {
+		await visit('/lists');
+		await page.getByText('No shopping lists yet').waitFor();
+		await page.getByLabel('New list').fill('Weekend groceries');
+		await page.getByRole('button', { name: 'Create list' }).click();
+		await page.getByRole('heading', { name: 'Weekend groceries' }).waitFor();
+
+		for (const [name, quantity, price] of [
+			['Milk', '2', '18000'],
+			['Bread', '1', '15000'],
+			['Eggs', '1', '']
+		]) {
+			await page.getByLabel('Item', { exact: true }).fill(name);
+			await page.getByLabel('Quantity').first().fill(quantity);
+			await page.getByLabel(/^Unit price/).first().fill(price);
+			await page.getByRole('button', { name: 'Add item', exact: true }).click();
+			await page.locator('.item', { hasText: name }).waitFor();
+		}
+		assert.match(await page.locator('.status').textContent(), /0 of 3 checked/);
+		assert.match(await page.locator('.item', { hasText: 'Milk' }).textContent(), /2 × Rp18K = Rp36K/);
+		assert.match(await page.locator('.item', { hasText: 'Eggs' }).textContent(), /No price yet/);
+
+		// Edit a price inline; the line total follows quantity × price.
+		await page.getByRole('button', { name: 'Edit Bread' }).click();
+		await page.locator('.edit').getByLabel(/^Unit price/).fill('16000');
+		await page.getByRole('button', { name: 'Save item' }).click();
+		await page.locator('.item', { hasText: '1 × Rp16K = Rp16K' }).waitFor();
+
+		await page.getByRole('button', { name: 'Delete Eggs' }).click();
+		await page.locator('.item', { hasText: 'Eggs' }).waitFor({ state: 'detached' });
+
+		await page.locator('.item', { hasText: 'Milk' }).getByRole('checkbox').check();
+		await page.getByRole('button', { name: /Create expense \(1 · Rp36K\)/ }).waitFor();
+		await page.getByRole('button', { name: /Create expense/ }).click();
+		await page.getByRole('heading', { name: 'Check the expense' }).waitFor();
+		await page.getByLabel('Merchant').fill('Superindo');
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await page.getByText('Expense saved and 1 item removed from the list.').waitFor();
+		assert.match(await page.locator('.status').textContent(), /0 of 1 checked/);
+
+		// Buying the last item completes the list.
+		await page.locator('.item', { hasText: 'Bread' }).getByRole('checkbox').check();
+		await page.getByRole('button', { name: /Create expense/ }).click();
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await page.getByText(/marked as done/).waitFor();
+
+		await visit('/lists');
+		assert.match(await page.locator('.row', { hasText: 'Weekend groceries' }).textContent(), /Completed/);
+		await visit('/transactions');
+		await page.locator('.row', { hasText: 'Superindo' }).waitFor();
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();
@@ -197,7 +249,8 @@ describe('uangku web', () => {
 			'/budgets',
 			'/categories',
 			'/settings',
-			'/scanner'
+			'/scanner',
+			'/lists'
 		]) {
 			await visit(path);
 			await page.waitForLoadState('networkidle');
@@ -208,7 +261,7 @@ describe('uangku web', () => {
 			assert.equal(await page.locator('h1').count(), 1, `${path} has one h1`);
 			titles.add(await page.title());
 		}
-		assert.equal(titles.size, 8, 'every page has its own title');
+		assert.equal(titles.size, 9, 'every page has its own title');
 		await page.setViewportSize({ width: 1000, height: 800 });
 	});
 

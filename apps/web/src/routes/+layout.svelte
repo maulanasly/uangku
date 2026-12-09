@@ -11,6 +11,7 @@
 		{ href: '/dashboard', label: 'Dashboard' },
 		{ href: '/transactions', label: 'Transactions' },
 		{ href: '/analytics', label: 'Analytics' },
+		{ href: '/lists', label: 'Lists' },
 		{ href: '/budgets', label: 'Budgets' },
 		{ href: '/settings', label: 'Settings' }
 	];

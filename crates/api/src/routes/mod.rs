@@ -4,6 +4,7 @@ mod budgets;
 mod categories;
 mod health;
 mod receipts;
+mod shopping_lists;
 mod transactions;
 
 use axum::{Router, routing::get};
@@ -21,6 +22,7 @@ pub fn router() -> Router<AppState> {
                 .merge(categories::router())
                 .merge(transactions::router())
                 .merge(receipts::router())
+                .merge(shopping_lists::router())
                 .merge(budgets::router())
                 .merge(analytics::router()),
         )

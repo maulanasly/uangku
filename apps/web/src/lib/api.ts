@@ -1,5 +1,10 @@
 import type {
 	Budget,
+	CheckoutResult,
+	ShoppingItemInput,
+	ShoppingItemPatch,
+	ShoppingList,
+	ShoppingListSummary,
 	ReceiptParseResult,
 	Category,
 	Spending,
@@ -102,8 +107,45 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 				`/api/budgets/${encodeURIComponent(categoryId)}${buildQuery({ month })}`
 			),
 
-		parseReceipt: async (file: File): Promise<ReceiptParseResult> => {
+		listShoppingLists: () => request<ShoppingListSummary[]>('GET', '/api/shopping-lists'),
+		getShoppingList: (id: string) =>
+			request<ShoppingList>('GET', `/api/shopping-lists/${encodeURIComponent(id)}`),
+		createShoppingList: (name: string, items: ShoppingItemInput[] = []) =>
+			request<ShoppingList>('POST', '/api/shopping-lists', { name, items }),
+		updateShoppingList: (id: string, patch: Partial<{ name: string; completed: boolean }>) =>
+			request<ShoppingList>('PATCH', `/api/shopping-lists/${encodeURIComponent(id)}`, patch),
+		deleteShoppingList: (id: string) =>
+			request<void>('DELETE', `/api/shopping-lists/${encodeURIComponent(id)}`),
+		addShoppingItems: (id: string, items: ShoppingItemInput[]) =>
+			request<ShoppingList>('POST', `/api/shopping-lists/${encodeURIComponent(id)}/items`, {
+				items
+			}),
+		updateShoppingItem: (id: string, itemId: string, patch: ShoppingItemPatch) =>
+			request<ShoppingList>(
+				'PATCH',
+				`/api/shopping-lists/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`,
+				patch
+			),
+		deleteShoppingItem: (id: string, itemId: string) =>
+			request<ShoppingList>(
+				'DELETE',
+				`/api/shopping-lists/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`
+			),
+		/** Saves the expense and removes the bought items in one step. */
+		checkoutShoppingList: (id: string, itemIds: string[], transaction: TransactionInput) =>
+			request<CheckoutResult>(
+				'POST',
+				`/api/shopping-lists/${encodeURIComponent(id)}/checkout`,
+				{ itemIds, transaction }
+			),
+
+		/** `purpose: 'list'` reads a shopping list photo; it is never kept as receipt training data. */
+		parseReceipt: async (
+			file: File,
+			purpose: 'receipt' | 'list' = 'receipt'
+		): Promise<ReceiptParseResult> => {
 			const form = new FormData();
+			if (purpose === 'list') form.set('purpose', 'list');
 			form.set('image', file, file.name || 'receipt.jpg');
 			const response = await fetchFn(`${base}/api/receipts/parse`, {
 				method: 'POST',

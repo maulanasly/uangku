@@ -47,12 +47,27 @@ async fn capturing_client(dir: &PathBuf, allowed: &[&str]) -> Authed {
 }
 
 async fn upload(client: &Authed) -> (StatusCode, Value) {
+    upload_as(client, None).await
+}
+
+async fn upload_as(client: &Authed, purpose: Option<&str>) -> (StatusCode, Value) {
     let boundary = "uangku-test-boundary";
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"r.jpg\"\r\n\
+    let mut body = Vec::new();
+    if let Some(purpose) = purpose {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\n{purpose}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        &format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"r.jpg\"\r\n\
          Content-Type: image/jpeg\r\n\r\n"
-    )
-    .into_bytes();
+        )
+        .into_bytes(),
+    );
     body.extend_from_slice(JPEG);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let response = client
@@ -211,4 +226,20 @@ async fn a_stale_or_foreign_scan_id_does_not_block_saving() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn shopping_list_photos_are_parsed_but_not_kept() {
+    let dir = temp_dir("scans");
+    let client = capturing_client(&dir, &[EMAIL]).await;
+
+    let (status, parsed) = upload_as(&client, Some("list")).await;
+    assert_eq!(status, StatusCode::OK, "{parsed:?}");
+    assert!(parsed["scanId"].is_null());
+    assert_eq!(parsed["receipt"]["items"][0]["name"], "GULA PASIR 1KG");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipt_scans")
+        .fetch_one(&client.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

@@ -129,3 +129,44 @@ export interface ReceiptParseResult {
 	/** Set when the server kept this scan as training data. */
 	scanId: string | null;
 }
+
+export interface ShoppingListSummary {
+	id: string;
+	name: string;
+	date: string;
+	completed: boolean;
+	itemCount: number;
+	checkedCount: number;
+	estimatedTotal: number;
+}
+
+export interface ShoppingListItem {
+	id: string;
+	name: string;
+	quantity: number;
+	unitPrice: number | null;
+	/** Quantity × unit price when priced; otherwise the estimate entered or scanned. */
+	total: number;
+	checked: boolean;
+	position: number;
+}
+
+export interface ShoppingList extends ShoppingListSummary {
+	items: ShoppingListItem[];
+}
+
+export interface ShoppingItemInput {
+	name: string;
+	quantity?: number;
+	unitPrice?: number | null;
+	total?: number | null;
+}
+
+export interface ShoppingItemPatch extends Partial<ShoppingItemInput> {
+	checked?: boolean;
+}
+
+export interface CheckoutResult {
+	transaction: Transaction;
+	list: ShoppingList;
+}

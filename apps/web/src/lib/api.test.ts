@@ -88,4 +88,43 @@ describe('createApi', () => {
 			'/api/analytics/spending?from=2026-12-01&to=2026-12-31'
 		);
 	});
+
+	it('checks out ticked shopping items as one request', async () => {
+		const fetchFn = mockFetch(201, { transaction: {}, list: {} });
+		const api = createApi(fetchFn as unknown as typeof fetch);
+		const transaction = {
+			date: '2026-12-09T10:00:00.000Z',
+			amount: 36000,
+			category: 'cat_food',
+			merchant: 'Superindo',
+			note: '',
+			items: []
+		};
+
+		await api.checkoutShoppingList('list/1', ['a', 'b'], transaction);
+		const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/shopping-lists/list%2F1/checkout');
+		expect(init.method).toBe('POST');
+		expect(init.body).toBe(JSON.stringify({ itemIds: ['a', 'b'], transaction }));
+
+		await api.updateShoppingItem('l1', 'i1', { unitPrice: null, checked: true });
+		const [itemUrl, itemInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+		expect(itemUrl).toBe('/api/shopping-lists/l1/items/i1');
+		expect(itemInit.body).toBe(JSON.stringify({ unitPrice: null, checked: true }));
+	});
+
+	it('marks list photos so the server does not keep them as receipt data', async () => {
+		const fetchFn = mockFetch(200, { provider: 'local', receipt: { items: [] }, scanId: null });
+		const api = createApi(fetchFn as unknown as typeof fetch);
+		const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'list.jpg', { type: 'image/jpeg' });
+
+		await api.parseReceipt(file, 'list');
+		const listForm = (fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData;
+		expect(listForm.get('purpose')).toBe('list');
+
+		await api.parseReceipt(file);
+		const receiptForm = (fetchFn.mock.calls[1] as unknown as [string, RequestInit])[1]
+			.body as FormData;
+		expect(receiptForm.get('purpose')).toBeNull();
+	});
 });
