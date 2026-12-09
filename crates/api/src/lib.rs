@@ -3,6 +3,7 @@ pub mod backup;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod item_names;
 pub mod ocr;
 pub mod rate_limit;
 pub mod receipt_enrich;

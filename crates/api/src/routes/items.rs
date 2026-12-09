@@ -1,8 +1,11 @@
 //! What was bought: top items per category, and each item's price over time.
 //!
-//! Ported from the Flutter `ItemAnalyticsCalculator` and `PriceHistoryCalculator`:
-//! line items are grouped by name, case- and space-insensitively, and only spending
-//! (never income) counts. The web adds a per-merchant price comparison.
+//! Ported from the Flutter `ItemAnalyticsCalculator` and `PriceHistoryCalculator`,
+//! with web-only additions (ADR-0009): purchases are grouped by product identity
+//! (`item_names::identify`: brand, words, and size, so `KNZLER SNGLES KJU 65` and
+//! `Kanzler Singles Keju 65 g` are one product), prices are also compared per 100 ml
+//! or 100 g, promotion lines are flagged, and shops compare by chain. Only spending
+//! (never income) counts.
 
 use std::collections::HashMap;
 
@@ -18,6 +21,8 @@ use crate::{
     AppState,
     auth::AuthUser,
     error::{AppError, AppResult},
+    item_names::{ItemIdentity, identify},
+    receipt_enrich::shop_name,
     routes::analytics::{SpendingQuery, normalize_range, rfc3339},
 };
 
@@ -31,12 +36,9 @@ pub fn router() -> Router<AppState> {
         .route("/prices/history", get(price_history))
 }
 
-/// The grouping key: case-insensitive, with runs of spaces collapsed.
+/// The grouping key: the product identity of a printed name.
 pub fn item_key(name: &str) -> String {
-    name.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    identify(name).key
 }
 
 #[derive(FromRow)]
@@ -114,9 +116,9 @@ fn rank_top_items(rows: Vec<LineRow>) -> Vec<CategoryTopItems> {
         let (_, items) = by_category
             .entry(row.category.clone())
             .or_insert_with(|| (row.category_name.clone(), HashMap::new()));
-        // Rows are newest first, so the display name is the most recent spelling.
-        let item = items.entry(item_key(&row.name)).or_insert_with(|| TopItem {
-            name: row.name.trim().to_string(),
+        let identity = identify(&row.name);
+        let item = items.entry(identity.key).or_insert_with(|| TopItem {
+            name: identity.display,
             total: 0.0,
             purchase_count: 0,
         });
@@ -163,10 +165,15 @@ pub struct PriceListQuery {
 #[serde(rename_all = "camelCase")]
 pub struct PriceSummary {
     pub name: String,
+    pub size: Option<String>,
     pub purchase_count: usize,
     pub last_date: String,
     pub last_merchant: String,
     pub latest_unit_price: f64,
+    /// Latest price per 100 ml or 100 g, when the size is known.
+    pub latest_per_hundred: Option<f64>,
+    /// `100 ml` or `100 g`.
+    pub per_basis: Option<&'static str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,7 +186,15 @@ pub struct PriceHistoryQuery {
 pub struct PricePoint {
     pub transaction_id: String,
     pub date: String,
+    /// The shop as saved on the transaction.
     pub merchant: String,
+    /// The shop prices are compared by (the chain when there is one).
+    pub shop: String,
+    /// The name as the receipt printed it.
+    pub printed_as: String,
+    /// A promotion or discount line, left out of the regular price stats.
+    pub promo: bool,
+    pub per_hundred: Option<f64>,
     pub quantity: f64,
     pub unit_price: Option<f64>,
     pub weight: Option<f64>,
@@ -202,8 +217,14 @@ pub struct MerchantPrice {
 #[serde(rename_all = "camelCase")]
 pub struct PriceHistory {
     pub name: String,
+    pub size: Option<String>,
+    pub per_basis: Option<&'static str>,
+    /// Every way a receipt printed this product.
+    pub printed_as: Vec<String>,
     /// Oldest first, for charting.
     pub points: Vec<PricePoint>,
+    pub latest_per_hundred: Option<f64>,
+    /// Stats use regular prices; promotions only when there is nothing else.
     pub latest: f64,
     pub average: f64,
     pub min: f64,
@@ -230,33 +251,67 @@ async fn price_list(
     user: AuthUser,
     Query(params): Query<PriceListQuery>,
 ) -> AppResult<Json<Vec<PriceSummary>>> {
-    let search = params.search.as_deref().map(item_key).unwrap_or_default();
+    let search = params
+        .search
+        .as_deref()
+        .map(|s| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        })
+        .unwrap_or_default();
     let rows = lines(&state, &user.id, None).await?;
-    // Rows are newest first, so the first row per item is its latest purchase.
+    // Rows are newest first, so the first row per product is its latest purchase.
     let mut order: Vec<String> = Vec::new();
     let mut by_key: HashMap<String, PriceSummary> = HashMap::new();
+    // A product matches when any of its printings or its readable name does, so a
+    // search for `knzler` still counts the purchases printed `KANZLER`.
+    let mut matched: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Products whose newest purchase so far was a promotion.
+    let mut promo_only: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in priced(rows) {
-        let key = item_key(&row.name);
-        if !search.is_empty() && !key.contains(&search) {
-            continue;
+        let identity = identify(&row.name);
+        if search.is_empty()
+            || identity.display.to_lowercase().contains(&search)
+            || row.name.to_lowercase().contains(&search)
+        {
+            matched.insert(identity.key.clone());
         }
-        match by_key.get_mut(&key) {
-            Some(summary) => summary.purchase_count += 1,
+        let price = effective_unit_price(&row);
+        match by_key.get_mut(&identity.key) {
+            Some(summary) => {
+                summary.purchase_count += 1;
+                // The latest price shown is the latest regular one, as on the item page.
+                if !identity.promo && promo_only.remove(&identity.key) {
+                    let per = identity.per_hundred(price);
+                    summary.latest_unit_price = price;
+                    summary.latest_per_hundred = per.map(|(p, _)| p);
+                }
+            }
             None => {
-                order.push(key.clone());
+                if identity.promo {
+                    promo_only.insert(identity.key.clone());
+                }
+                let per = identity.per_hundred(price);
+                order.push(identity.key.clone());
                 by_key.insert(
-                    key,
+                    identity.key.clone(),
                     PriceSummary {
-                        name: row.name.trim().to_string(),
+                        size: identity.size.as_ref().map(|s| s.label()),
+                        name: identity.display,
                         purchase_count: 1,
-                        last_merchant: row.merchant.clone(),
-                        latest_unit_price: effective_unit_price(&row),
+                        last_merchant: shop_name(&row.merchant),
+                        latest_unit_price: price,
+                        latest_per_hundred: per.map(|(p, _)| p),
+                        per_basis: per.map(|(_, b)| b),
                         last_date: row.date,
                     },
                 );
             }
         }
     }
+    order.retain(|k| matched.contains(k));
     // Most recently bought first: the list is for checking what things cost now.
     Ok(Json(
         order
@@ -271,10 +326,10 @@ async fn price_history(
     user: AuthUser,
     Query(params): Query<PriceHistoryQuery>,
 ) -> AppResult<Json<PriceHistory>> {
-    let key = item_key(&params.name);
-    if key.is_empty() {
+    if params.name.trim().is_empty() {
         return Err(AppError::validation("name must not be empty"));
     }
+    let key = item_key(&params.name);
     let rows: Vec<LineRow> = priced(lines(&state, &user.id, None).await?)
         .filter(|r| item_key(&r.name) == key)
         .collect();
@@ -284,35 +339,49 @@ async fn price_history(
 }
 
 fn build_history(mut rows: Vec<LineRow>) -> Option<PriceHistory> {
-    let name = rows.first()?.name.trim().to_string();
+    // Rows are newest first: the latest purchase names the product.
+    let identity: ItemIdentity = identify(&rows.first()?.name);
     rows.reverse(); // oldest first
+    let mut printed_as: Vec<String> = Vec::new();
     let points: Vec<PricePoint> = rows
         .iter()
-        .map(|r| PricePoint {
-            transaction_id: r.transaction_id.clone(),
-            date: r.date.clone(),
-            merchant: r.merchant.clone(),
-            quantity: r.quantity,
-            unit_price: r.unit_price,
-            weight: r.weight,
-            total: r.total,
-            effective_unit_price: effective_unit_price(r),
+        .map(|r| {
+            let printed = r.name.trim().to_string();
+            if !printed_as.iter().any(|p| p.eq_ignore_ascii_case(&printed)) {
+                printed_as.push(printed.clone());
+            }
+            let price = effective_unit_price(r);
+            PricePoint {
+                transaction_id: r.transaction_id.clone(),
+                date: r.date.clone(),
+                shop: shop_name(&r.merchant),
+                merchant: r.merchant.clone(),
+                promo: identify(&r.name).promo,
+                per_hundred: identity.per_hundred(price).map(|(p, _)| p),
+                printed_as: printed,
+                quantity: r.quantity,
+                unit_price: r.unit_price,
+                weight: r.weight,
+                total: r.total,
+                effective_unit_price: price,
+            }
         })
         .collect();
-    let prices: Vec<f64> = points.iter().map(|p| p.effective_unit_price).collect();
+
+    // A promotion is a real price paid, but not the regular one.
+    let regular: Vec<&PricePoint> = points.iter().filter(|p| !p.promo).collect();
+    let basis: Vec<&PricePoint> = if regular.is_empty() {
+        points.iter().collect()
+    } else {
+        regular
+    };
+    let prices: Vec<f64> = basis.iter().map(|p| p.effective_unit_price).collect();
     let average = prices.iter().sum::<f64>() / prices.len() as f64;
+    let latest = *prices.last()?;
 
     let mut merchants: Vec<MerchantPrice> = Vec::new();
-    for point in &points {
-        let label = if point.merchant.trim().is_empty() {
-            "No merchant".to_string()
-        } else {
-            point.merchant.trim().to_string()
-        };
-        match merchants
-            .iter_mut()
-            .find(|m| m.merchant.eq_ignore_ascii_case(&label))
-        {
+    for point in &basis {
+        match merchants.iter_mut().find(|m| m.merchant == point.shop) {
             Some(m) => {
                 m.average_unit_price = (m.average_unit_price * m.purchase_count as f64
                     + point.effective_unit_price)
@@ -323,7 +392,7 @@ fn build_history(mut rows: Vec<LineRow>) -> Option<PriceHistory> {
                 m.last_date = point.date.clone();
             }
             None => merchants.push(MerchantPrice {
-                merchant: label,
+                merchant: point.shop.clone(),
                 purchase_count: 1,
                 latest_unit_price: point.effective_unit_price,
                 average_unit_price: point.effective_unit_price,
@@ -337,9 +406,14 @@ fn build_history(mut rows: Vec<LineRow>) -> Option<PriceHistory> {
             .then_with(|| a.merchant.cmp(&b.merchant))
     });
 
+    let per = identity.per_hundred(latest);
     Some(PriceHistory {
-        name,
-        latest: *prices.last()?,
+        name: identity.display.clone(),
+        size: identity.size.as_ref().map(|s| s.label()),
+        per_basis: per.map(|(_, b)| b),
+        latest_per_hundred: per.map(|(p, _)| p),
+        printed_as,
+        latest,
         average,
         min: prices.iter().copied().fold(f64::INFINITY, f64::min),
         max: prices.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -377,8 +451,8 @@ mod tests {
 
     #[test]
     fn keys_ignore_case_and_spacing() {
-        assert_eq!(item_key("  LE  MINERALE 600ML "), "le minerale 600ml");
-        assert_eq!(item_key("Le Minerale 600ml"), "le minerale 600ml");
+        assert_eq!(item_key("  LE  MINERALE 600ML "), "le minerale|600ml");
+        assert_eq!(item_key("Le Minerale 600 ml"), "le minerale|600ml");
     }
 
     #[test]
@@ -425,9 +499,9 @@ mod tests {
         assert_eq!(ranked[0].category, "Transport");
         let food = &ranked[1];
         assert_eq!(food.items_total, 25700.0);
-        assert_eq!(food.items[0].name, "Roti tawar");
-        // Two spellings of one item, named by the most recent purchase.
-        assert_eq!(food.items[1].name, "Le Minerale 600ml");
+        assert_eq!(food.items[0].name, "Roti Tawar");
+        // Two spellings of one item, under its readable name.
+        assert_eq!(food.items[1].name, "Le Minerale 600 ml");
         assert_eq!(food.items[1].purchase_count, 2);
         assert_eq!(food.items[1].total, 10700.0);
     }
@@ -465,7 +539,12 @@ mod tests {
             ),
         ];
         let history = build_history(rows).unwrap();
-        assert_eq!(history.name, "Le Minerale 600ml");
+        assert_eq!(history.name, "Le Minerale 600 ml");
+        assert_eq!(history.size.as_deref(), Some("600 ml"));
+        // Printings that differ only in case are listed once.
+        assert_eq!(history.printed_as, ["Le Minerale 600ml"]);
+        assert_eq!(history.latest_per_hundred.map(|p| p.round()), Some(583.0));
+        assert_eq!(history.per_basis, Some("100 ml"));
         let prices: Vec<f64> = history
             .points
             .iter()
@@ -484,5 +563,40 @@ mod tests {
         assert_eq!(history.merchants[0].average_unit_price, 3400.0);
         assert_eq!(history.merchants[0].purchase_count, 2);
         assert_eq!(history.merchants[1].merchant, "Alfamart");
+    }
+
+    #[test]
+    fn promotions_stay_in_the_history_but_out_of_the_regular_price() {
+        let rows = vec![
+            row(
+                "2026-12-09",
+                "Indomaret",
+                "Food",
+                "LE MINERALE 600ML PROMO",
+                1.0,
+                Some(2500.0),
+                2500.0,
+            ),
+            row(
+                "2026-12-01",
+                "BARAT-JAKARTA UTARA Indimaret",
+                "Food",
+                "LE MINERALE 600ML",
+                1.0,
+                Some(3500.0),
+                3500.0,
+            ),
+        ];
+        let history = build_history(rows).unwrap();
+        assert_eq!(history.points.len(), 2);
+        assert!(history.points[1].promo);
+        assert_eq!(
+            history.latest, 3500.0,
+            "the promo price is not the regular one"
+        );
+        assert_eq!(history.min, 3500.0);
+        // A misspelled shop name still compares as the chain.
+        assert_eq!(history.points[0].shop, "Indomaret");
+        assert_eq!(history.merchants.len(), 1);
     }
 }

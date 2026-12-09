@@ -8,7 +8,7 @@ export function priceHref(name: string): string {
 export interface ChartGeometry {
 	/** SVG polyline `points`, one per purchase, in a `width` x `height` box. */
 	line: string;
-	dots: { x: number; y: number; price: number; date: string; merchant: string }[];
+	dots: { x: number; y: number; price: number; date: string; merchant: string; promo: boolean }[];
 	/** y of the average line. */
 	averageY: number;
 	/** Axis labels: top and bottom prices. */
@@ -45,7 +45,8 @@ export function chartGeometry(
 		y: round(y(p.effectiveUnitPrice)),
 		price: p.effectiveUnitPrice,
 		date: p.date,
-		merchant: p.merchant
+		merchant: p.shop,
+		promo: p.promo
 	}));
 	return {
 		line: dots.map((d) => `${d.x},${d.y}`).join(' '),

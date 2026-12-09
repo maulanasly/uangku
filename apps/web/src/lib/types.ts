@@ -192,17 +192,29 @@ export interface CategoryTopItems {
 }
 
 export interface PriceSummary {
+	/** Readable product name with size, e.g. `Kanzler Singles Keju 65 g`. */
 	name: string;
+	size: string | null;
 	purchaseCount: number;
 	lastDate: string;
 	lastMerchant: string;
 	latestUnitPrice: number;
+	latestPerHundred: number | null;
+	/** `100 ml` or `100 g`. */
+	perBasis: string | null;
 }
 
 export interface PricePoint {
 	transactionId: string;
 	date: string;
 	merchant: string;
+	/** The shop prices compare by: the chain when there is one. */
+	shop: string;
+	/** The name as the receipt printed it. */
+	printedAs: string;
+	/** A promotion line: shown, but left out of the regular price. */
+	promo: boolean;
+	perHundred: number | null;
 	quantity: number;
 	unitPrice: number | null;
 	weight: number | null;
@@ -221,8 +233,12 @@ export interface MerchantPrice {
 
 export interface PriceHistory {
 	name: string;
+	size: string | null;
+	perBasis: string | null;
+	printedAs: string[];
 	/** Oldest first. */
 	points: PricePoint[];
+	latestPerHundred: number | null;
 	latest: number;
 	average: number;
 	min: number;

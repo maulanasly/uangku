@@ -79,6 +79,34 @@ pub fn chain_of(text: &str) -> Option<&'static str> {
         .map(|chain| chain.name)
 }
 
+/// The shop to compare prices by: the chain when the merchant names one (also when
+/// misspelled by a letter, `BARAT-JAKARTA UTARA Indimaret` -> Indomaret), otherwise
+/// the merchant as saved. Read-time only: saved transactions are not rewritten.
+pub fn shop_name(merchant: &str) -> String {
+    let merchant = merchant.trim();
+    if merchant.is_empty() {
+        return "No merchant".to_string();
+    }
+    if let Some(chain) = chain_of(merchant) {
+        return chain.to_string();
+    }
+    let upper = normalized(merchant);
+    let words: Vec<&str> = upper
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 6)
+        .collect();
+    CHAINS
+        .iter()
+        .find(|chain| {
+            let name = chain.name.to_uppercase();
+            name.len() >= 6
+                && words
+                    .iter()
+                    .any(|w| crate::item_names::edit_distance(w, &name) == 1)
+        })
+        .map_or_else(|| merchant.to_string(), |chain| chain.name.to_string())
+}
+
 fn name_chain(data: &mut ReceiptData, text: &str) {
     let Some(chain) = chain_of(text) else { return };
     // Keep a merchant that already names the chain ("ALFAMART TLOGOMAS"); replace a
@@ -154,6 +182,17 @@ mod tests {
         assert_eq!(chain_of("PT. RUMAH MEBEL NUSANTARA"), Some("IKEA"));
         assert_eq!(chain_of("GEDUNG ALFA TOWER LANTAI 30"), None);
         assert_eq!(chain_of("YOGYA DEPARTMENT STORE"), None);
+    }
+
+    #[test]
+    fn shops_compare_by_chain_even_when_misspelled() {
+        assert_eq!(shop_name("BARAT-JAKARTA UTARA Indimaret"), "Indomaret");
+        assert_eq!(shop_name("ALFAMART TLOGOMAS"), "Alfamart");
+        assert_eq!(shop_name("  Warung Bu Tini "), "Warung Bu Tini");
+        assert_eq!(shop_name(""), "No merchant");
+        assert_eq!(shop_name("Lawsen"), "Lawson");
+        // Words under six letters are not stretched to a chain name.
+        assert_eq!(shop_name("Lawsn"), "Lawsn");
     }
 
     #[test]

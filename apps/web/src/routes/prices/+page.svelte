@@ -41,8 +41,8 @@
 </div>
 
 <p class="muted intro">
-	Every item on a saved transaction, most recently bought first. Open one to see its price over
-	time and where it costs least.
+	Every product on a saved transaction, most recently bought first. Abbreviated receipt names
+	are matched to one product, and prices are also shown per 100 ml or 100 g so sizes compare.
 </p>
 
 <label class="search card">
@@ -78,7 +78,14 @@
 								'no merchant'}, {formatDate(item.lastDate)}
 						</span>
 					</span>
-					<strong class="money">{formatExact(item.latestUnitPrice, currency.symbol)}</strong>
+					<span class="price money">
+						<strong>{formatExact(item.latestUnitPrice, currency.symbol)}</strong>
+						{#if item.latestPerHundred !== null}
+							<span class="muted per">
+								{formatExact(item.latestPerHundred, currency.symbol)} / {item.perBasis}
+							</span>
+						{/if}
+					</span>
 				</a>
 			</li>
 		{/each}
@@ -138,7 +145,14 @@
 		font-size: 0.875rem;
 	}
 
-	strong {
+	.price {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
 		white-space: nowrap;
+	}
+
+	.per {
+		font-size: 0.8rem;
 	}
 </style>

@@ -21,6 +21,8 @@
 		history ? chartGeometry(history.points, history.average, WIDTH, HEIGHT) : null
 	);
 	const newestFirst = $derived(history ? [...history.points].reverse() : []);
+	const promoCount = $derived(history?.points.filter((p) => p.promo).length ?? 0);
+	const regularCount = $derived((history?.points.length ?? 0) - promoCount);
 
 	async function load(current: string) {
 		loading = true;
@@ -64,10 +66,19 @@
 		<p id="latest-label" class="muted">Latest price</p>
 		<p class="figure money">{money(history.latest)}</p>
 		<p class="muted money">
+			{#if history.latestPerHundred !== null}
+				{money(history.latestPerHundred)} per {history.perBasis}.
+			{/if}
 			Average {money(history.average)} · lowest {money(history.min)} · highest {money(history.max)}
-			over {history.points.length}
-			{history.points.length === 1 ? 'purchase' : 'purchases'}.
+			over {regularCount}
+			{regularCount === 1 ? 'regular purchase' : 'regular purchases'}{#if promoCount > 0},
+				plus {promoCount} on promotion{/if}.
 		</p>
+		{#if history.printedAs.length > 0}
+			<p class="muted printed">
+				Printed on receipts as {history.printedAs.map((p) => `“${p}”`).join(', ')}.
+			</p>
+		{/if}
 	</section>
 
 	<section class="card" aria-labelledby="where-title">
@@ -114,16 +125,20 @@
 					{#each chart.dots as dot, i (i)}
 						<span
 							class="dot"
+							class:promo={dot.promo}
 							style:left={`${(dot.x / WIDTH) * 100}%`}
 							style:top={`${(dot.y / HEIGHT) * 100}%`}
-							title={`${formatDate(dot.date)}, ${dot.merchant}: ${money(dot.price)}`}
+							title={`${formatDate(dot.date)}, ${dot.merchant}: ${money(dot.price)}${dot.promo ? ' (promotion)' : ''}`}
 						></span>
 					{/each}
 				</div>
 			</div>
 			<p class="legend muted">
 				<span class="key line-key" aria-hidden="true"></span> Price paid per unit
-				<span class="key average-key" aria-hidden="true"></span> Average
+				<span class="key average-key" aria-hidden="true"></span> Average of regular prices
+				{#if promoCount > 0}
+					<span class="promo-key" aria-hidden="true"></span> Promotion
+				{/if}
 			</p>
 			<!-- Tables ignore overflow: hidden, so the hiding wrapper is a div. -->
 			<div class="visually-hidden">
@@ -132,7 +147,7 @@
 					<thead><tr><th scope="col">Date</th><th scope="col">Shop</th><th scope="col">Price</th></tr></thead>
 					<tbody>
 						{#each history.points as p, i (p.transactionId + i)}
-							<tr><td>{formatDate(p.date)}</td><td>{p.merchant}</td><td>{money(p.effectiveUnitPrice)}</td></tr>
+							<tr><td>{formatDate(p.date)}</td><td>{p.shop}</td><td>{money(p.effectiveUnitPrice)}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -147,13 +162,17 @@
 				<li>
 					<a href={`/transactions/${encodeURIComponent(p.transactionId)}`}>
 						<span class="main">
-							<span class="strong">{formatDate(p.date)}</span>
-							<span class="muted meta">{p.merchant || 'No merchant'}</span>
+							<span class="strong">
+								{formatDate(p.date)}
+								{#if p.promo}<span class="badge">Promotion</span>{/if}
+							</span>
+							<span class="muted meta">{p.shop} · printed “{p.printedAs}”</span>
 						</span>
 						<span class="money price">
 							<span class="strong">{money(p.effectiveUnitPrice)}</span>
 							<span class="muted meta">
 								{formatQuantity(p.quantity)} × · total {money(p.total)}
+								{#if p.perHundred !== null}{` · ${money(p.perHundred)} / ${history.perBasis}`}{/if}
 							</span>
 						</span>
 					</a>
@@ -233,6 +252,22 @@
 		font-weight: 600;
 	}
 
+	.printed {
+		font-size: 0.85rem;
+		overflow-wrap: anywhere;
+	}
+
+	.badge {
+		display: inline-block;
+		margin-left: 0.35rem;
+		padding: 0.05rem 0.45rem;
+		border-radius: var(--radius-chip);
+		background: var(--selected);
+		color: var(--text);
+		font-size: 0.75rem;
+		font-weight: 400;
+	}
+
 	.meta {
 		font-size: 0.85rem;
 	}
@@ -282,6 +317,21 @@
 		margin: -4.5px 0 0 -4.5px;
 		border-radius: 50%;
 		background: var(--action);
+	}
+
+	/* Promotions: hollow, so the regular price trend reads first. */
+	.dot.promo,
+	.promo-key {
+		background: var(--surface);
+		border: 2px solid var(--action);
+	}
+
+	.promo-key {
+		display: inline-block;
+		width: 9px;
+		height: 9px;
+		margin-left: 0.5rem;
+		border-radius: 50%;
 	}
 
 	.average {

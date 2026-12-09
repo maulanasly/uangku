@@ -100,9 +100,9 @@ async fn top_items_rank_spending_per_category_in_the_range() {
     );
     let food = &body[1];
     assert_eq!(food["name"], "Food & Dining");
-    assert_eq!(food["items"][0]["name"], "Roti tawar");
+    assert_eq!(food["items"][0]["name"], "Roti Tawar");
     // November's purchase is outside the range.
-    assert_eq!(food["items"][1]["name"], "Le Minerale 600ml");
+    assert_eq!(food["items"][1]["name"], "Le Minerale 600 ml");
     assert_eq!(food["items"][1]["purchaseCount"], 2);
     assert_eq!(food["items"][1]["total"], 10700.0);
 }
@@ -117,10 +117,13 @@ async fn price_list_is_most_recent_first_and_searchable() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Le Minerale 600ml", "Roti tawar", "Shell Super"]);
+    assert_eq!(names, ["Le Minerale 600 ml", "Roti Tawar", "Shell Super"]);
     assert_eq!(all[0]["purchaseCount"], 3);
     assert_eq!(all[0]["latestUnitPrice"], 3500.0);
     assert_eq!(all[0]["lastMerchant"], "Indomaret");
+    assert_eq!(all[0]["size"], "600 ml");
+    assert_eq!(all[0]["perBasis"], "100 ml");
+    assert_eq!(all[0]["latestPerHundred"].as_f64().unwrap().round(), 583.0);
 
     let (_, found) = call(&client, Method::GET, "/api/prices?search=%20MINERALE", None).await;
     assert_eq!(found.as_array().unwrap().len(), 1);
@@ -142,7 +145,9 @@ async fn price_history_compares_merchants() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{history:?}");
-    assert_eq!(history["name"], "Le Minerale 600ml");
+    assert_eq!(history["name"], "Le Minerale 600 ml");
+    assert_eq!(history["size"], "600 ml");
+    assert_eq!(history["perBasis"], "100 ml");
     let prices: Vec<f64> = history["points"]
         .as_array()
         .unwrap()
@@ -203,4 +208,89 @@ async fn item_data_is_private_to_its_account() {
     )
     .await;
     assert!(top.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn abbreviated_printings_join_the_same_product() {
+    let client = test_app().await;
+    for (date, merchant, name) in [
+        (
+            "2026-12-01",
+            "BARAT-JAKARTA UTARA Indimaret",
+            "KNZLER SNGLES KJU 65",
+        ),
+        ("2026-12-08", "Alfamart", "KANZLER SINGLES KEJU 65G"),
+    ] {
+        buy(
+            &client,
+            date,
+            merchant,
+            "cat_food",
+            json!([{ "name": name, "quantity": 1, "unitPrice": 8700, "total": 8700 }]),
+        )
+        .await;
+    }
+    let (_, found) = call(&client, Method::GET, "/api/prices?search=knzler", None).await;
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found:?}");
+    assert_eq!(found[0]["name"], "Kanzler Singles Keju 65 g");
+    assert_eq!(found[0]["purchaseCount"], 2);
+
+    let (status, history) = call(
+        &client,
+        Method::GET,
+        "/api/prices/history?name=Kanzler%20Singles%20Keju%2065%20g",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history:?}");
+    let printed: Vec<&str> = history["printedAs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        printed,
+        ["KNZLER SNGLES KJU 65", "KANZLER SINGLES KEJU 65G"]
+    );
+    let shops: Vec<&str> = history["merchants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["merchant"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shops,
+        ["Alfamart", "Indomaret"],
+        "the misspelled shop compares as Indomaret"
+    );
+}
+
+#[tokio::test]
+async fn the_latest_price_listed_is_the_regular_one() {
+    let client = test_app().await;
+    buy(
+        &client,
+        "2026-12-01",
+        "Alfamart",
+        "cat_food",
+        json!([{ "name": "LE MINERALE 600ML", "quantity": 1, "unitPrice": 3600, "total": 3600 }]),
+    )
+    .await;
+    buy(
+        &client,
+        "2026-12-08",
+        "Indomaret",
+        "cat_food",
+        json!([{ "name": "LE MINERALE 600ML PROMO", "quantity": 3, "unitPrice": 2900, "total": 8700 }]),
+    )
+    .await;
+    let (_, list) = call(&client, Method::GET, "/api/prices", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["purchaseCount"], 2);
+    assert_eq!(list[0]["latestUnitPrice"], 3600.0, "not the promotion");
+    assert_eq!(
+        list[0]["lastMerchant"], "Indomaret",
+        "the last visit is still the last visit"
+    );
 }

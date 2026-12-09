@@ -316,7 +316,7 @@ describe('uangku web', () => {
 
 		await visit('/prices');
 		await page.getByLabel('Search items').fill('MILK');
-		await page.locator('.row', { hasText: 'Milk 1L' }).waitFor();
+		await page.locator('.row', { hasText: 'Milk 1 L' }).waitFor();
 		assert.equal(await page.locator('.row').count(), 2, 'Milk and Milk 1L');
 
 		// Salary was recorded this month, so the dashboard shows money in and out.
