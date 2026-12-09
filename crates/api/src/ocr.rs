@@ -52,7 +52,9 @@ impl LocalOcr {
         }
     }
 
-    async fn text(&self, bytes: &[u8], mime: &str) -> Result<String, String> {
+    /// Returns the joined text and the sidecar's full response (lines with boxes and
+    /// scores when the sidecar reports them).
+    async fn read(&self, bytes: &[u8], mime: &str) -> Result<(String, Value), String> {
         let response = self
             .client
             .post(&self.url)
@@ -69,10 +71,12 @@ impl LocalOcr {
             .json()
             .await
             .map_err(|e| format!("local OCR returned invalid JSON: {e}"))?;
-        body.get("text")
+        let text = body
+            .get("text")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| "local OCR returned no text".to_string())
+            .ok_or_else(|| "local OCR returned no text".to_string())?;
+        Ok((text, body))
     }
 }
 
@@ -172,6 +176,17 @@ impl FixtureOcr {
     }
 }
 
+/// Everything one parse produced, kept together so a scan can be stored for training.
+#[derive(Debug)]
+pub struct OcrOutcome {
+    pub receipt: ReceiptData,
+    /// Which engine produced `receipt`: `local`, `llm`, or `fixture`.
+    pub provider: &'static str,
+    /// The local engine's full response (text, lines, boxes, scores). Kept even when
+    /// auto mode fell back to the LLM, because those failures are the useful examples.
+    pub local_ocr: Option<Value>,
+}
+
 #[derive(Clone)]
 pub struct OcrService {
     pub mode: Mode,
@@ -234,6 +249,12 @@ impl OcrService {
 
     /// Returns the parsed draft and the provider that produced it.
     pub async fn parse(&self, bytes: &[u8], mime: &str) -> AppResult<(ReceiptData, &'static str)> {
+        let outcome = self.parse_detailed(bytes, mime).await?;
+        Ok((outcome.receipt, outcome.provider))
+    }
+
+    /// Like [`Self::parse`], also returning the local engine's raw response.
+    pub async fn parse_detailed(&self, bytes: &[u8], mime: &str) -> AppResult<OcrOutcome> {
         match self.mode {
             Mode::Fixture => {
                 let fixture = self
@@ -242,22 +263,51 @@ impl OcrService {
                     .ok_or_else(|| AppError::validation("no OCR fixture is configured"))?;
                 let mut data = text_to_receipt(&fixture.text);
                 data.raw_text = Some(fixture.text.clone());
-                Ok((data, "fixture"))
+                Ok(OcrOutcome {
+                    receipt: data,
+                    provider: "fixture",
+                    local_ocr: Some(json!({ "text": fixture.text })),
+                })
             }
-            Mode::Local => Ok((self.local_only(bytes, mime).await?, "local")),
-            Mode::Llm => Ok((self.llm_only(bytes, mime).await?, "llm")),
+            Mode::Local => {
+                let (receipt, raw) = self.local_only(bytes, mime).await?;
+                Ok(OcrOutcome {
+                    receipt,
+                    provider: "local",
+                    local_ocr: Some(raw),
+                })
+            }
+            Mode::Llm => Ok(OcrOutcome {
+                receipt: self.llm_only(bytes, mime).await?,
+                provider: "llm",
+                local_ocr: None,
+            }),
             Mode::Auto => {
+                let mut local_ocr = None;
                 if self.local.is_some() {
                     match self.local_only(bytes, mime).await {
-                        Ok(data) if !data.items.is_empty() || data.amount.is_some() => {
-                            return Ok((data, "local"));
+                        Ok((receipt, raw))
+                            if !receipt.items.is_empty() || receipt.amount.is_some() =>
+                        {
+                            return Ok(OcrOutcome {
+                                receipt,
+                                provider: "local",
+                                local_ocr: Some(raw),
+                            });
                         }
-                        Ok(_) => tracing::info!("local OCR found no total; trying the LLM"),
+                        Ok((_, raw)) => {
+                            tracing::info!("local OCR found no total; trying the LLM");
+                            local_ocr = Some(raw);
+                        }
                         Err(error) => tracing::warn!(?error, "local OCR failed; trying the LLM"),
                     }
                 }
                 if self.llm.is_some() {
-                    return Ok((self.llm_only(bytes, mime).await?, "llm"));
+                    return Ok(OcrOutcome {
+                        receipt: self.llm_only(bytes, mime).await?,
+                        provider: "llm",
+                        local_ocr,
+                    });
                 }
                 Err(AppError::ServiceUnavailable(
                     "no OCR provider is configured; set UANGKU_LLM_BASE_URL or run the local sidecar"
@@ -267,18 +317,17 @@ impl OcrService {
         }
     }
 
-    async fn local_only(&self, bytes: &[u8], mime: &str) -> AppResult<ReceiptData> {
+    async fn local_only(&self, bytes: &[u8], mime: &str) -> AppResult<(ReceiptData, Value)> {
         let local = self
             .local
             .as_ref()
             .ok_or_else(|| AppError::ServiceUnavailable("local OCR is not configured".into()))?;
-        let text = local
-            .text(bytes, mime)
+        let (text, raw) = local
+            .read(bytes, mime)
             .await
             .map_err(AppError::BadGateway)?;
-        let mut data = text_to_receipt(&text);
-        data.raw_text = Some(text);
-        Ok(data)
+        let data = receipt_from_local(&text, &raw);
+        Ok((data, raw))
     }
 
     async fn llm_only(&self, bytes: &[u8], mime: &str) -> AppResult<ReceiptData> {
@@ -314,6 +363,109 @@ fn llm_from_env() -> Option<LlmOcr> {
         .filter(|v| !v.is_empty())?;
     let model = env::var("UANGKU_LLM_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into());
     Some(LlmOcr::new(&base, &key, &model))
+}
+
+/// Parses a local engine response, preferring rows rebuilt from line boxes over the
+/// engine's own line order. Falls back to `text` when the response has no boxes.
+pub fn receipt_from_local(text: &str, raw: &Value) -> ReceiptData {
+    let rows = raw
+        .get("lines")
+        .and_then(Value::as_array)
+        .and_then(|lines| text_from_boxes(lines))
+        .unwrap_or_else(|| text.to_string());
+    let mut data = text_to_receipt(&rows);
+    data.raw_text = Some(rows);
+    data
+}
+
+struct Fragment<'a> {
+    text: &'a str,
+    left: f64,
+    center_x: f64,
+    center_y: f64,
+    height: f64,
+    /// Slope of the top edge, used to estimate how tilted the photo is.
+    slope: Option<f64>,
+}
+
+fn fragment(line: &Value) -> Option<Fragment<'_>> {
+    let text = line.get("text")?.as_str()?.trim();
+    let points: Vec<(f64, f64)> = line
+        .get("box")?
+        .as_array()?
+        .iter()
+        .map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?)))
+        .collect::<Option<_>>()?;
+    let [top_left, top_right, bottom_right, bottom_left] = points.as_slice() else {
+        return None;
+    };
+    let height = ((bottom_left.1 - top_left.1) + (bottom_right.1 - top_right.1)) / 2.0;
+    let width = top_right.0 - top_left.0;
+    if text.is_empty() || height <= 0.0 || width <= 0.0 {
+        return None;
+    }
+    Some(Fragment {
+        text,
+        left: top_left.0.min(bottom_left.0),
+        center_x: points.iter().map(|p| p.0).sum::<f64>() / 4.0,
+        center_y: points.iter().map(|p| p.1).sum::<f64>() / 4.0,
+        height,
+        // Short boxes ("1", "Rp") give noisy angles; only wide ones vote.
+        slope: (width >= 3.0 * height).then(|| (top_right.1 - top_left.1) / width),
+    })
+}
+
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    Some(values[values.len() / 2])
+}
+
+/// Rebuilds printed rows from OCR line boxes.
+///
+/// Detection engines return each column of a receipt row as a separate box
+/// (`POP MIE 75G`, `1`, `4900`, `4,900`), so their line order splits one item into
+/// four lines the parser cannot reassemble. Boxes whose vertical centres agree
+/// (after removing the photo's tilt) are joined left to right with spaces.
+/// Returns `None` when any line lacks a usable box, so callers keep the engine text.
+pub fn text_from_boxes(lines: &[Value]) -> Option<String> {
+    let fragments: Vec<Fragment> = lines.iter().map(fragment).collect::<Option<_>>()?;
+    if fragments.is_empty() {
+        return None;
+    }
+    let slope = median(fragments.iter().filter_map(|f| f.slope).collect()).unwrap_or(0.0);
+    let line_height = median(fragments.iter().map(|f| f.height).collect())?;
+    // Two boxes share a row when their levelled centres are closer than half a line.
+    let tolerance = line_height * 0.5;
+
+    let mut order: Vec<(f64, &Fragment)> = fragments
+        .iter()
+        .map(|f| (f.center_y - slope * f.center_x, f))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut rows: Vec<(f64, Vec<&Fragment>)> = Vec::new();
+    for (level, fragment) in order {
+        match rows.last_mut() {
+            Some((mean, members)) if (level - *mean).abs() <= tolerance => {
+                *mean = (*mean * members.len() as f64 + level) / (members.len() as f64 + 1.0);
+                members.push(fragment);
+            }
+            _ => rows.push((level, vec![fragment])),
+        }
+    }
+
+    Some(
+        rows.into_iter()
+            .map(|(_, mut members)| {
+                members.sort_by(|a, b| a.left.total_cmp(&b.left));
+                members.iter().map(|f| f.text).collect::<Vec<_>>().join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 fn text_to_receipt(text: &str) -> ReceiptData {

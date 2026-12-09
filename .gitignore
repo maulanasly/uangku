@@ -51,3 +51,6 @@ app.*.map.json
 
 # Local SQLite snapshots
 /backups/
+
+# Exported receipt scans for model training (personal receipts; never commit)
+/training-data/

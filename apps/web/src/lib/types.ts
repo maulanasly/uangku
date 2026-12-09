@@ -61,6 +61,10 @@ export interface TransactionInput {
 	note: string;
 	type?: TransactionType;
 	items: ItemInput[];
+	/** The receipt scan this was saved from, when the server kept it for training. */
+	scanId?: string;
+	/** The user confirmed the saved values match the receipt. */
+	scanVerified?: boolean;
 }
 
 export interface TransactionQuery {
@@ -122,4 +126,6 @@ export interface ReceiptDraft {
 export interface ReceiptParseResult {
 	provider: 'local' | 'llm' | 'fixture';
 	receipt: ReceiptDraft;
+	/** Set when the server kept this scan as training data. */
+	scanId: string | null;
 }

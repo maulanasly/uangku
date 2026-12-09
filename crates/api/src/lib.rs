@@ -7,6 +7,7 @@ pub mod ocr;
 pub mod rate_limit;
 pub mod receipt_parser;
 pub mod routes;
+pub mod scans;
 
 #[cfg(feature = "embed-web")]
 pub mod static_assets;
@@ -28,6 +29,8 @@ pub struct AppState {
     pub ocr: std::sync::Arc<crate::ocr::OcrService>,
     /// Receipt parses: 30 per hour per account, on top of the IP-based auth limit.
     pub ocr_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
+    /// Keeps scans as training data for allow-listed accounts; `None` disables it.
+    pub scan_capture: Option<std::sync::Arc<crate::scans::ScanCapture>>,
 }
 
 impl AppState {
@@ -46,6 +49,7 @@ impl AppState {
                 30,
                 std::time::Duration::from_secs(60 * 60),
             )),
+            scan_capture: None,
         }
     }
 
@@ -54,8 +58,14 @@ impl AppState {
             trust_proxy: config.trust_proxy,
             secure_cookies: config.secure_cookies,
             ocr: std::sync::Arc::new(crate::ocr::OcrService::from_env()),
+            scan_capture: crate::scans::ScanCapture::from_env().map(std::sync::Arc::new),
             ..Self::new(pool)
         }
+    }
+
+    pub fn with_scan_capture(mut self, capture: crate::scans::ScanCapture) -> Self {
+        self.scan_capture = Some(std::sync::Arc::new(capture));
+        self
     }
 
     pub fn with_ocr(mut self, ocr: crate::ocr::OcrService) -> Self {

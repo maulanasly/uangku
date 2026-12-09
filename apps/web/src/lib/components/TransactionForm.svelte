@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatMoney, fromDateInput, toDateInput } from '#lib/format.js';
+	import type { Snippet } from 'svelte';
 	import type { Category, Transaction, TransactionInput } from '#lib/types.js';
 
 	interface Props {
@@ -12,6 +13,8 @@
 		deriveAmountFromItems?: boolean;
 		onsubmit: (input: TransactionInput) => void;
 		oncancel: () => void;
+		/** Extra fields shown just above the save button, e.g. the scanner's training checkbox. */
+		beforeActions?: Snippet;
 	}
 
 	let {
@@ -21,7 +24,8 @@
 		error = null,
 		deriveAmountFromItems = true,
 		onsubmit,
-		oncancel
+		oncancel,
+		beforeActions
 	}: Props = $props();
 
 	/** `<input type="number">` binds numbers (null when empty), never strings. */
@@ -212,6 +216,8 @@
 	{#if localError || error}
 		<p class="error" role="alert">{localError ?? error}</p>
 	{/if}
+
+	{@render beforeActions?.()}
 
 	<div class="actions">
 		<button type="button" onclick={oncancel} disabled={submitting}>Cancel</button>

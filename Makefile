@@ -19,7 +19,7 @@ E2E_DB    := /tmp/uangku-e2e.sqlite
         check check-api check-web check-ocr \
         test test-api test-web e2e \
         build build-web build-embed run preview \
-        backup reset-db fmt clean
+        backup export-scans reset-db fmt clean
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -106,6 +106,14 @@ preview: ## Serve the last SPA build on :4173
 
 backup: ## Snapshot the local development database into ./backups
 	cd $(API_DIR) && cargo run -q -- --backup ../backups 7
+
+# Point UANGKU_SCAN_CAPTURE_DIR and UANGKU_DATABASE_URL at the VPS paths when running
+# the binary there; locally this exports the development database's scans.
+SCAN_DIR   ?= $(abspath $(API_DIR)/data/scans)
+EXPORT_DIR ?= $(abspath training-data/$(shell date -u +%Y%m%dT%H%M%SZ))
+
+export-scans: ## Export captured receipt scans to ./training-data/<stamp> for training
+	cd $(API_DIR) && UANGKU_SCAN_CAPTURE_DIR=$(SCAN_DIR) cargo run -q -- --export-scans $(EXPORT_DIR)
 
 reset-db: ## Delete the local development database (nothing deployed)
 	rm -rf $(API_DIR)/data
