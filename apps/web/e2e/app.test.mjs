@@ -157,7 +157,7 @@ describe('uangku web', () => {
 
 		await visit('/transactions');
 		// Exact amounts in the ledger; Rupiah has no cents, so 50.50 shows as Rp51.
-		assert.match(await page.locator('.summary').textContent(), /Rp51 in total/);
+		assert.match(await page.locator('.summary').textContent(), /Rp51 spent/);
 	});
 
 	it('renames a category and refuses to delete one in use with a reason', async () => {
@@ -167,10 +167,27 @@ describe('uangku web', () => {
 		await page.locator('.error').waitFor();
 		assert.match(await page.locator('.error').textContent(), /used by transactions/);
 
-		await page.locator('.row', { hasText: 'Salary' }).getByRole('button', { name: 'Rename' }).click();
-		await page.getByLabel('Rename Salary').fill('Income');
+		await page.getByRole('button', { name: 'Edit Salary' }).click();
+		await page.getByLabel('Name for Salary').fill('Wages');
 		await page.getByRole('button', { name: 'Save' }).click();
-		await page.locator('.row', { hasText: 'Income' }).waitFor();
+		await page.locator('.row', { hasText: 'Wages' }).waitFor();
+		assert.match(
+			await page.locator('section', { has: page.getByRole('heading', { name: 'Income' }) }).textContent(),
+			/Wages/
+		);
+	});
+
+	it('records income apart from spending and offers it no budget', async () => {
+		await addTransaction({ merchant: 'PT Kerja', category: 'cat_salary', amount: 5000 });
+		const row = page.locator('.row', { hasText: 'PT Kerja' });
+		assert.match(await row.textContent(), /\+Rp5\.000/);
+		assert.match(await row.textContent(), /Income/);
+		assert.doesNotMatch(await page.locator('.summary').textContent(), /Rp5\.051 spent/);
+		assert.match(await page.locator('.summary').textContent(), /Rp5\.000 received/);
+
+		await visit('/budgets');
+		assert.equal(await page.locator('#budget-cat_salary').count(), 0);
+		assert.match(await page.locator('main').textContent(), /Income categories \(Wages\) have no budget/);
 	});
 
 	it('keeps a total that differs from its items when the transaction is edited', async () => {

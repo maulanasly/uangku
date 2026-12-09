@@ -24,12 +24,18 @@
 	const direction = $derived(orders[order].direction);
 
 	const categoryNames = $derived(new Map(categories.map((c) => [c.id, c.name])));
-	const total = $derived(transactions.reduce((sum, t) => sum + t.amount, 0));
+	// Spending totals leave income out; income is shown on its own.
+	const total = $derived(
+		transactions.filter((t) => t.type !== 'income').reduce((sum, t) => sum + t.amount, 0)
+	);
+	const received = $derived(
+		transactions.filter((t) => t.type === 'income').reduce((sum, t) => sum + t.amount, 0)
+	);
 	// By date, rows group into months with a subtotal each; by amount, one flat list.
 	const groups = $derived(
 		sort === 'date'
 			? groupByMonth(transactions)
-			: [{ key: 'all', label: '', total, items: transactions }]
+			: [{ key: 'all', label: '', total, received, items: transactions }]
 	);
 	const filtering = $derived(search !== '' || category !== '');
 	const empty = $derived(!loading && !error && transactions.length === 0 && !filtering);
@@ -134,7 +140,7 @@
 {:else}
 	<p class="muted summary money" aria-live="polite">
 		{transactions.length} shown{groups.length === 1
-			? `, ${formatExact(total, currency.symbol)} in total`
+			? `, ${formatExact(total, currency.symbol)} spent${received > 0 ? `, ${formatExact(received, currency.symbol)} received` : ''}`
 			: ` across ${groups.length} months`}
 	</p>
 	{#each groups as group (group.key)}
@@ -142,7 +148,12 @@
 			{#if group.label}
 				<h2 class="month money">
 					<span>{group.label}</span>
-					<span class="muted">{formatExact(group.total, currency.symbol)}</span>
+					<span class="muted">
+						{formatExact(group.total, currency.symbol)} spent{#if group.received > 0}, {formatExact(
+								group.received,
+								currency.symbol
+							)} received{/if}
+					</span>
 				</h2>
 			{/if}
 			<ul class="list">
@@ -153,10 +164,13 @@
 								<span class="merchant">{t.merchant || 'No merchant'}</span>
 								<span class="muted meta">
 									{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
+									{#if t.type === 'income'}· Income{/if}
 									{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
 								</span>
 							</span>
-							<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
+							<strong class="amount money">
+								{t.type === 'income' ? '+' : ''}{formatExact(t.amount, currency.symbol)}
+							</strong>
 						</a>
 					</li>
 				{/each}

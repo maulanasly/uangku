@@ -9,10 +9,14 @@ export interface User {
 	theme: ThemePreference;
 }
 
+export type CategoryKind = 'expense' | 'income';
+
 export interface Category {
 	id: string;
 	name: string;
 	icon: string;
+	/** A transaction's type follows its category; only spending categories take budgets. */
+	kind: CategoryKind;
 }
 
 export interface Budget {

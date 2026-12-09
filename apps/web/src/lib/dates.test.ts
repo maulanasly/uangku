@@ -97,4 +97,13 @@ describe('groupByMonth', () => {
 		expect(groups[0].label).toBe(monthLabel(new Date(2026, 11, 1)));
 		expect(groupByMonth([])).toEqual([]);
 	});
+
+	it('keeps income out of the spent total', () => {
+		const at = (d: number) => new Date(2026, 11, d, 12).toISOString();
+		const [december] = groupByMonth([
+			{ date: at(9), amount: 54300, type: 'expense' },
+			{ date: at(1), amount: 5000000, type: 'income' }
+		]);
+		expect([december.total, december.received]).toEqual([54300, 5000000]);
+	});
 });

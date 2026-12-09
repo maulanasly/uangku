@@ -279,7 +279,7 @@ async fn deleting_a_category_also_removes_its_budget() {
 #[tokio::test]
 async fn budgets_are_listed_in_a_stable_order() {
     let app = test_app().await;
-    for id in ["cat_transport", "cat_food", "cat_salary"] {
+    for id in ["cat_transport", "cat_food"] {
         call(
             &app,
             Method::PUT,
@@ -296,10 +296,131 @@ async fn budgets_are_listed_in_a_stable_order() {
             .collect()
     }
     let (_, budgets) = call(&app, Method::GET, "/api/budgets?month=2026-12", None).await;
-    assert_eq!(
-        names(&budgets),
-        ["Food & Dining", "Salary", "Transportation"]
+    assert_eq!(names(&budgets), ["Food & Dining", "Transportation"]);
+}
+
+#[tokio::test]
+async fn income_categories_take_no_budget() {
+    let app = test_app().await;
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        "/api/budgets/cat_salary?month=2026-12",
+        Some(json!({ "monthlyLimit": 10 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("income category"),
+        "{body:?}"
     );
+}
+
+#[tokio::test]
+async fn a_transaction_type_follows_its_category() {
+    let app = test_app().await;
+    let post = |body: serde_json::Value| call(&app, Method::POST, "/api/transactions", Some(body));
+
+    // No type sent: salary is income, food is spending.
+    let (status, salary) = post(json!({
+        "date": "2026-12-01T09:00:00Z", "amount": 5000000, "category": "cat_salary"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{salary:?}");
+    assert_eq!(salary["type"], "income");
+    let (_, lunch) = post(json!({
+        "date": "2026-12-01T12:00:00Z", "amount": 35000, "category": "cat_food"
+    }))
+    .await;
+    assert_eq!(lunch["type"], "expense");
+
+    // A conflicting type is refused rather than silently counted as spending.
+    let (status, body) = post(json!({
+        "date": "2026-12-01T12:00:00Z", "amount": 1, "category": "cat_salary", "type": "expense"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("income")
+    );
+
+    // Moving a transaction to another category moves it to that category's type.
+    let id = lunch["id"].as_str().unwrap();
+    let (status, moved) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/transactions/{id}"),
+        Some(json!({ "category": "cat_salary" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved:?}");
+    assert_eq!(moved["type"], "income");
+
+    // Income never counts as spending.
+    let (_, spending) = call(
+        &app,
+        Method::GET,
+        "/api/analytics/spending?from=2026-12-01&to=2026-12-31",
+        None,
+    )
+    .await;
+    assert_eq!(spending["total"], 0.0, "{spending:?}");
+}
+
+#[tokio::test]
+async fn changing_a_category_kind_moves_its_transactions() {
+    let app = test_app().await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/categories",
+        Some(json!({ "name": "Side jobs", "icon": "work", "kind": "income" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    assert_eq!(created["kind"], "income");
+    let category = created["id"].as_str().unwrap().to_string();
+    let (_, tx) = call(
+        &app,
+        Method::POST,
+        "/api/transactions",
+        Some(json!({ "date": "2026-12-02T09:00:00Z", "amount": 250000, "category": category })),
+    )
+    .await;
+    assert_eq!(tx["type"], "income");
+
+    let (status, updated) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/categories/{category}"),
+        Some(json!({ "kind": "expense" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["kind"], "expense");
+    let (_, reread) = call(
+        &app,
+        Method::GET,
+        &format!("/api/transactions/{}", tx["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(reread["type"], "expense");
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/categories",
+        Some(json!({ "name": "Bad", "icon": "x", "kind": "savings" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

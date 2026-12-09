@@ -124,7 +124,10 @@ export interface MonthGroup<T> {
 	/** `YYYY-MM` in local time. */
 	key: string;
 	label: string;
+	/** Money spent: expense rows only. */
 	total: number;
+	/** Money received: income rows. */
+	received: number;
 	items: T[];
 }
 
@@ -132,7 +135,9 @@ export interface MonthGroup<T> {
  * Groups items already sorted by date into local calendar months, keeping their order,
  * so a list spanning months shows a subtotal per month instead of one mixed total.
  */
-export function groupByMonth<T extends { date: string; amount: number }>(items: T[]): MonthGroup<T>[] {
+export function groupByMonth<T extends { date: string; amount: number; type?: string }>(
+	items: T[]
+): MonthGroup<T>[] {
 	const groups: MonthGroup<T>[] = [];
 	for (const item of items) {
 		const date = new Date(item.date);
@@ -143,12 +148,14 @@ export function groupByMonth<T extends { date: string; amount: number }>(items: 
 				key,
 				label: monthLabel(new Date(date.getFullYear(), date.getMonth(), 1)),
 				total: 0,
+				received: 0,
 				items: []
 			};
 			groups.push(group);
 		}
 		group.items.push(item);
-		group.total += item.amount;
+		if (item.type === 'income') group.received += item.amount;
+		else group.total += item.amount;
 	}
 	return groups;
 }

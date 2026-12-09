@@ -7,6 +7,7 @@ import type {
 	ShoppingListSummary,
 	ReceiptParseResult,
 	Category,
+	CategoryKind,
 	Spending,
 	Transaction,
 	TransactionInput,
@@ -72,9 +73,12 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 			request<User>('PATCH', '/api/auth/me', patch),
 
 		listCategories: () => request<Category[]>('GET', '/api/categories'),
-		createCategory: (input: { name: string; icon: string }) =>
+		createCategory: (input: { name: string; icon: string; kind?: CategoryKind }) =>
 			request<Category>('POST', '/api/categories', input),
-		updateCategory: (id: string, input: Partial<{ name: string; icon: string }>) =>
+		updateCategory: (
+			id: string,
+			input: Partial<{ name: string; icon: string; kind: CategoryKind }>
+		) =>
 			request<Category>('PATCH', `/api/categories/${encodeURIComponent(id)}`, input),
 		deleteCategory: (id: string) =>
 			request<void>('DELETE', `/api/categories/${encodeURIComponent(id)}`),

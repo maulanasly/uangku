@@ -229,7 +229,7 @@
 	async function startCheckout() {
 		checkout = expenseDraft(
 			checked,
-			categories.map((c) => c.id)
+			categories.filter((c) => c.kind !== 'income').map((c) => c.id)
 		);
 		checkoutError = null;
 		notice = null;

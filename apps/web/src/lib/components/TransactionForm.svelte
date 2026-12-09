@@ -71,6 +71,13 @@
 	let items = $state<ItemDraft[]>((initial?.items ?? []).map(toDraft));
 	let localError = $state<string | null>(null);
 
+	const groups = $derived([
+		{ label: 'Spending', items: categories.filter((c) => c.kind !== 'income') },
+		{ label: 'Income', items: categories.filter((c) => c.kind === 'income') }
+	]);
+	// The API derives the type from the category; sending it keeps the two in step.
+	const isIncome = $derived(categories.find((c) => c.id === category)?.kind === 'income');
+
 	const round = (value: number) => Math.round(value * 100) / 100;
 	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0), 0)));
 	// Like the Flutter app, a new entry's amount is the sum of its items. A saved or
@@ -138,6 +145,7 @@
 			date: fromDateInput(date),
 			amount,
 			category,
+			type: isIncome ? 'income' : 'expense',
 			merchant: merchant.trim(),
 			note: note.trim(),
 			items: items.map((i) => ({

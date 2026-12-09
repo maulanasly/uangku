@@ -84,8 +84,9 @@ pub struct TransactionInput {
     #[serde(default)]
     pub note: String,
     pub receipt_image_path: Option<String>,
-    #[serde(rename = "type", default = "expense")]
-    pub kind: String,
+    /// Optional: the type follows the category, and a conflicting one is rejected.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     #[serde(default)]
     pub items: Vec<ItemInput>,
     /// The receipt scan this transaction was saved from, if it was kept for training.
@@ -123,10 +124,6 @@ pub struct ListQuery {
 
 fn one() -> f64 {
     1.0
-}
-
-fn expense() -> String {
-    "expense".to_string()
 }
 
 pub fn router() -> Router<AppState> {
@@ -193,17 +190,33 @@ fn validate(mut v: Valid) -> AppResult<Valid> {
     Ok(v)
 }
 
-async fn ensure_category(conn: &mut SqliteConnection, user_id: &str, id: &str) -> AppResult<()> {
-    let found: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM categories WHERE user_id = ? AND id = ?")
+/// Returns the transaction type for `id`: the category's kind. A requested type
+/// that disagrees is rejected, so spending totals never include income.
+async fn category_kind(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    id: &str,
+    requested: Option<&str>,
+) -> AppResult<String> {
+    let found: Option<(String, String)> =
+        sqlx::query_as("SELECT name, kind FROM categories WHERE user_id = ? AND id = ?")
             .bind(user_id)
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
-    if found.is_none() {
-        return Err(AppError::validation(format!("unknown category '{id}'")));
+    let (name, kind) =
+        found.ok_or_else(|| AppError::validation(format!("unknown category '{id}'")))?;
+    match requested {
+        Some(requested) if requested != kind => Err(AppError::validation(format!(
+            "type must be '{kind}' for {name}, which is a {} category",
+            if kind == "income" {
+                "income"
+            } else {
+                "spending"
+            }
+        ))),
+        _ => Ok(kind),
     }
-    Ok(())
 }
 
 async fn insert_items(
@@ -415,18 +428,18 @@ pub(crate) async fn insert(
         Some(id) => id.to_string(),
         None => Uuid::new_v4().to_string(),
     };
-    let valid = validate(Valid {
+    let requested = body.kind.clone();
+    let mut valid = validate(Valid {
         date: body.date,
         amount: body.amount,
         category: body.category,
         merchant: body.merchant.trim().to_string(),
         note: body.note.trim().to_string(),
         receipt_image_path: body.receipt_image_path,
-        kind: body.kind,
+        kind: requested.clone().unwrap_or_else(|| "expense".into()),
         items: body.items,
     })?;
-
-    ensure_category(conn, user_id, &valid.category).await?;
+    valid.kind = category_kind(conn, user_id, &valid.category, requested.as_deref()).await?;
     sqlx::query(
         "INSERT INTO transactions \
          (user_id, id, date, amount, category, merchant, note, receipt_image_path, type) \
@@ -463,7 +476,8 @@ async fn update(
 
     let replace_items = body.items.is_some();
     let items = body.items.unwrap_or_default();
-    let valid = validate(Valid {
+    let requested = body.kind.clone();
+    let mut valid = validate(Valid {
         date: body.date.unwrap_or(current.date),
         amount: body.amount.unwrap_or(current.amount),
         category: body.category.unwrap_or(current.category),
@@ -476,12 +490,13 @@ async fn update(
             .map(|n| n.trim().to_string())
             .unwrap_or(current.note),
         receipt_image_path: body.receipt_image_path.or(current.receipt_image_path),
-        kind: body.kind.unwrap_or(current.kind),
+        kind: requested.clone().unwrap_or(current.kind),
         items,
     })?;
 
     let mut tx = state.pool.begin().await?;
-    ensure_category(&mut tx, &user.id, &valid.category).await?;
+    // Moving a transaction to another category moves it to that category's type.
+    valid.kind = category_kind(&mut tx, &user.id, &valid.category, requested.as_deref()).await?;
     sqlx::query(
         "UPDATE transactions SET date = ?, amount = ?, category = ?, merchant = ?, \
          note = ?, receipt_image_path = ?, type = ? WHERE user_id = ? AND id = ?",

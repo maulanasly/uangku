@@ -9,6 +9,7 @@
 	const now = new Date();
 	let month = $state(new Date(now.getFullYear(), now.getMonth(), 1));
 	let categories = $state<Category[]>([]);
+	let incomeNames = $state<string[]>([]);
 	let budgets = $state<Budget[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
@@ -31,7 +32,9 @@
 		error = null;
 		try {
 			const [cats, list] = await Promise.all([api.listCategories(), api.listBudgets(key)]);
-			categories = cats;
+			// Budgets cap spending; income categories have none.
+			categories = cats.filter((c) => c.kind !== 'income');
+			incomeNames = cats.filter((c) => c.kind === 'income').map((c) => c.name);
 			budgets = list;
 			drafts = Object.fromEntries(
 				cats.map((c) => [c.id, list.find((b) => b.categoryId === c.id)?.monthlyLimit ?? null])
@@ -94,6 +97,9 @@
 <p class="muted">
 	A limit you save applies from {monthLabel(month)} onward; earlier months keep theirs. Clear a
 	field and save to stop that budget from {monthLabel(month)}.
+	{#if incomeNames.length > 0}
+		Income categories ({incomeNames.join(', ')}) have no budget.
+	{/if}
 </p>
 
 {#if error}
@@ -104,7 +110,7 @@
 	<p class="muted">Loading budgets for {monthLabel(month)}…</p>
 {:else if categories.length === 0}
 	<p class="muted">
-		Budgets are set per category, and there are none yet.
+		Budgets are set per spending category, and there are none yet.
 		<a href="/categories">Add a category</a> first.
 	</p>
 {:else}
