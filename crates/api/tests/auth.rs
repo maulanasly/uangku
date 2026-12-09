@@ -90,6 +90,7 @@ async fn register_rejects_invalid_input() {
         json!({ "email": "user@localhost", "password": PASSWORD }),
         json!({ "email": "a@b.com", "password": "short" }),
         json!({ "email": "", "password": PASSWORD }),
+        json!({ "email": "a@b.com", "password": PASSWORD, "currency": "BTC" }),
     ] {
         let sent = send(
             &app,
@@ -474,4 +475,30 @@ async fn session_tokens_carry_256_bits() {
     let client = test_app().await;
     assert_eq!(client.token.len(), 64);
     assert!(client.token.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[tokio::test]
+async fn register_stores_the_chosen_currency() {
+    let (app, _) = anonymous_app().await;
+    let sent = send(
+        &app,
+        Method::POST,
+        "/api/auth/register",
+        Some(json!({ "email": "rupiah@example.com", "password": PASSWORD, "currency": "Rp" })),
+        None,
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.body);
+    assert_eq!(sent.body["currency"], "Rp");
+
+    // Older clients that send no currency still get the column default.
+    let sent = send(
+        &app,
+        Method::POST,
+        "/api/auth/register",
+        Some(json!({ "email": "dollar@example.com", "password": PASSWORD })),
+        None,
+    )
+    .await;
+    assert_eq!(sent.body["currency"], "$");
 }

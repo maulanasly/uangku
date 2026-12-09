@@ -76,6 +76,9 @@ describe('uangku web', () => {
 		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password', { exact: true }).fill(password);
 		await page.getByLabel('Confirm password').fill(password);
+		// Rupiah is preselected; this run starts in dollars and switches later.
+		assert.equal(await page.getByLabel('Currency').inputValue(), 'Rp');
+		await page.getByLabel('Currency').selectOption('$');
 		await page.getByRole('button', { name: 'Create account' }).click();
 		await Promise.race([
 			atUrl(/\/dashboard/),
@@ -111,8 +114,10 @@ describe('uangku web', () => {
 
 	it('saves a budget for the shown month and shows progress with the pace marker', async () => {
 		await visit('/budgets');
+		assert.ok(await page.getByRole('button', { name: 'Save budgets' }).isDisabled(), 'nothing to save yet');
 		await page.locator('#budget-cat_food').fill('100');
-		await page.getByRole('button', { name: 'Save Food & Dining budget' }).click();
+		await page.getByRole('button', { name: 'Save budgets' }).click();
+		await page.getByText(/Saved Food & Dining from/).waitFor();
 		await page.waitForFunction(
 			() => document.querySelector('#budget-cat_food')?.value === '100'
 		);
@@ -151,7 +156,8 @@ describe('uangku web', () => {
 		assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
 
 		await visit('/transactions');
-		assert.match(await page.locator('.summary').textContent(), /Rp50\.50/);
+		// Exact amounts in the ledger; Rupiah has no cents, so 50.50 shows as Rp51.
+		assert.match(await page.locator('.summary').textContent(), /Rp51 spent/);
 	});
 
 	it('renames a category and refuses to delete one in use with a reason', async () => {
@@ -161,10 +167,66 @@ describe('uangku web', () => {
 		await page.locator('.error').waitFor();
 		assert.match(await page.locator('.error').textContent(), /used by transactions/);
 
-		await page.locator('.row', { hasText: 'Salary' }).getByRole('button', { name: 'Rename' }).click();
-		await page.getByLabel('Rename Salary').fill('Income');
+		await page.getByRole('button', { name: 'Edit Salary' }).click();
+		await page.getByLabel('Name for Salary').fill('Wages');
 		await page.getByRole('button', { name: 'Save' }).click();
-		await page.locator('.row', { hasText: 'Income' }).waitFor();
+		await page.locator('.row', { hasText: 'Wages' }).waitFor();
+		assert.match(
+			await page.locator('section', { has: page.getByRole('heading', { name: 'Income' }) }).textContent(),
+			/Wages/
+		);
+	});
+
+	it('records income apart from spending and offers it no budget', async () => {
+		await addTransaction({ merchant: 'PT Kerja', category: 'cat_salary', amount: 5000 });
+		const row = page.locator('.row', { hasText: 'PT Kerja' });
+		assert.match(await row.textContent(), /\+Rp5\.000/);
+		assert.match(await row.textContent(), /Income/);
+		assert.doesNotMatch(await page.locator('.summary').textContent(), /Rp5\.051 spent/);
+		assert.match(await page.locator('.summary').textContent(), /Rp5\.000 received/);
+
+		await visit('/budgets');
+		assert.equal(await page.locator('#budget-cat_salary').count(), 0);
+		assert.match(await page.locator('main').textContent(), /Income categories \(Wages\) have no budget/);
+	});
+
+	it('keeps a total that differs from its items when the transaction is edited', async () => {
+		await addTransaction({
+			merchant: 'Hypermart',
+			category: 'cat_food',
+			items: [
+				{ name: 'Rice 5kg', total: 70 },
+				{ name: 'Cooking oil', total: 30 }
+			]
+		});
+		const row = () => page.locator('.row', { hasText: 'Hypermart' });
+		assert.match(await row().textContent(), /Rp100/);
+
+		// A discount: the paid total is less than the items.
+		await row().click();
+		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
+		await page.getByLabel(/^Amount/).fill('95');
+		assert.match(await page.locator('#amount-note').textContent(), /less than the 2 items/);
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		assert.match(await row().textContent(), /Rp95\b/);
+
+		// Opening and saving again must not replace it with the item sum.
+		await row().click();
+		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
+		assert.equal(await page.getByLabel(/^Amount/).inputValue(), '95');
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		assert.match(await row().textContent(), /Rp95\b/);
+
+		// Deleting lives on the transaction itself, not on every row of the list.
+		assert.equal(await row().getByRole('button').count(), 0);
+		await row().click();
+		page.once('dialog', (d) => d.accept());
+		await page.getByRole('button', { name: 'Delete transaction' }).click();
+		await atUrl(/\/transactions$/);
+		await page.locator('.list').waitFor();
+		assert.equal(await row().count(), 0);
 	});
 
 	it('reads a receipt photo, reviews the draft, and saves it', async () => {
@@ -175,7 +237,7 @@ describe('uangku web', () => {
 
 		const review = await page.locator('section').nth(1).textContent();
 		assert.match(review, /Read from a test fixture/);
-		assert.match(review, /‑?\s*Rp13K|Rp13K/);
+		assert.match(review, /Rp13\.000/);
 		assert.match(review, /LW S CARB TRFLE/);
 		assert.match(await page.textContent('body'), /Text read from the image/);
 
@@ -183,7 +245,7 @@ describe('uangku web', () => {
 		await atUrl(/\/transactions$/);
 		const row = page.locator('.row', { hasText: 'PT. LANCAR WIGUNA SEJAHTERA' });
 		await row.waitFor();
-		assert.match(await row.textContent(), /Rp13K/);
+		assert.match(await row.textContent(), /Rp13\.000/);
 	});
 
 	it('plans a shopping list, ticks items off, and turns them into one expense', async () => {
@@ -201,24 +263,24 @@ describe('uangku web', () => {
 			await page.getByLabel('Item', { exact: true }).fill(name);
 			await page.getByLabel('Quantity').first().fill(quantity);
 			await page.getByLabel(/^Unit price/).first().fill(price);
-			await page.getByRole('button', { name: 'Add item', exact: true }).click();
+			await page.getByRole('button', { name: 'Add to list' }).click();
 			await page.locator('.item', { hasText: name }).waitFor();
 		}
 		assert.match(await page.locator('.status').textContent(), /0 of 3 checked/);
-		assert.match(await page.locator('.item', { hasText: 'Milk' }).textContent(), /2 × Rp18K = Rp36K/);
+		assert.match(await page.locator('.item', { hasText: 'Milk' }).textContent(), /2 × Rp18\.000 = Rp36\.000/);
 		assert.match(await page.locator('.item', { hasText: 'Eggs' }).textContent(), /No price yet/);
 
 		// Edit a price inline; the line total follows quantity × price.
 		await page.getByRole('button', { name: 'Edit Bread' }).click();
 		await page.locator('.edit').getByLabel(/^Unit price/).fill('16000');
 		await page.getByRole('button', { name: 'Save item' }).click();
-		await page.locator('.item', { hasText: '1 × Rp16K = Rp16K' }).waitFor();
+		await page.locator('.item', { hasText: '1 × Rp16.000 = Rp16.000' }).waitFor();
 
 		await page.getByRole('button', { name: 'Delete Eggs' }).click();
 		await page.locator('.item', { hasText: 'Eggs' }).waitFor({ state: 'detached' });
 
 		await page.locator('.item', { hasText: 'Milk' }).getByRole('checkbox').check();
-		await page.getByRole('button', { name: /Create expense \(1 · Rp36K\)/ }).waitFor();
+		await page.getByRole('button', { name: /Create expense \(1 · Rp36\.000\)/ }).waitFor();
 		await page.getByRole('button', { name: /Create expense/ }).click();
 		await page.getByRole('heading', { name: 'Check the expense' }).waitFor();
 		await page.getByLabel('Merchant').fill('Superindo');

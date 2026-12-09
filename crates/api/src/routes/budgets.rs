@@ -81,7 +81,7 @@ const SELECT: &str = "SELECT id, category_id, category_name, monthly_limit FROM 
                 ) AS rn \
          FROM budgets b \
          JOIN categories c ON c.user_id = b.user_id AND c.id = b.category_id \
-         WHERE b.user_id = ? AND b.effective_month <= ? \
+         WHERE b.user_id = ? AND b.effective_month <= ? AND c.kind = 'expense' \
      ) \
      WHERE rn = 1 AND monthly_limit IS NOT NULL \
      ORDER BY category_name";
@@ -100,13 +100,21 @@ async fn list(
     Ok(Json(rows))
 }
 
+/// Budgets cap spending, so only spending categories take one.
 async fn category_name(state: &AppState, user_id: &str, category_id: &str) -> AppResult<String> {
-    sqlx::query_scalar("SELECT name FROM categories WHERE user_id = ? AND id = ?")
-        .bind(user_id)
-        .bind(category_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::validation(format!("unknown category '{category_id}'")))
+    let (name, kind): (String, String) =
+        sqlx::query_as("SELECT name, kind FROM categories WHERE user_id = ? AND id = ?")
+            .bind(user_id)
+            .bind(category_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::validation(format!("unknown category '{category_id}'")))?;
+    if kind != "expense" {
+        return Err(AppError::validation(format!(
+            "{name} is an income category; budgets apply to spending categories"
+        )));
+    }
+    Ok(name)
 }
 
 async fn upsert(

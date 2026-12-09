@@ -97,11 +97,19 @@ export const presetLabels: Record<RangePreset, string> = {
 	custom: 'Custom'
 };
 
-/** Compact axis label: `12/3` for daily buckets, `Dec` for monthly ones. */
-export function axisLabel(key: string, isDaily: boolean): string {
-	if (isDaily) return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
+/**
+ * Compact axis label in the reader's locale: `Dec 3` or `3 Des` for daily buckets,
+ * `Dec` for monthly ones. Numeric `12/3` was ambiguous outside the US.
+ */
+export function axisLabel(key: string, isDaily: boolean, locale?: string): string {
 	const month = Number(key.slice(5, 7));
-	return new Date(Number(key.slice(0, 4)), month - 1, 1).toLocaleDateString(undefined, {
+	if (isDaily) {
+		return new Date(Number(key.slice(0, 4)), month - 1, Number(key.slice(8, 10))).toLocaleDateString(
+			locale,
+			{ month: 'short', day: 'numeric' }
+		);
+	}
+	return new Date(Number(key.slice(0, 4)), month - 1, 1).toLocaleDateString(locale, {
 		month: 'short'
 	});
 }
@@ -110,4 +118,44 @@ export function axisLabel(key: string, isDaily: boolean): string {
 export function percentChange(current: number, previous: number): number | null {
 	if (previous <= 0) return null;
 	return ((current - previous) / previous) * 100;
+}
+
+export interface MonthGroup<T> {
+	/** `YYYY-MM` in local time. */
+	key: string;
+	label: string;
+	/** Money spent: expense rows only. */
+	total: number;
+	/** Money received: income rows. */
+	received: number;
+	items: T[];
+}
+
+/**
+ * Groups items already sorted by date into local calendar months, keeping their order,
+ * so a list spanning months shows a subtotal per month instead of one mixed total.
+ */
+export function groupByMonth<T extends { date: string; amount: number; type?: string }>(
+	items: T[]
+): MonthGroup<T>[] {
+	const groups: MonthGroup<T>[] = [];
+	for (const item of items) {
+		const date = new Date(item.date);
+		const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+		let group = groups.at(-1);
+		if (!group || group.key !== key) {
+			group = {
+				key,
+				label: monthLabel(new Date(date.getFullYear(), date.getMonth(), 1)),
+				total: 0,
+				received: 0,
+				items: []
+			};
+			groups.push(group);
+		}
+		group.items.push(item);
+		if (item.type === 'income') group.received += item.amount;
+		else group.total += item.amount;
+	}
+	return groups;
 }

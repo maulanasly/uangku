@@ -2,20 +2,23 @@
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
 	import MonthSwitcher from '#lib/components/MonthSwitcher.svelte';
+	import MoneyInput from '#lib/components/MoneyInput.svelte';
 	import { monthKey, monthLabel } from '#lib/dates.js';
 	import type { Budget, Category } from '#lib/types.js';
 
 	const now = new Date();
 	let month = $state(new Date(now.getFullYear(), now.getMonth(), 1));
 	let categories = $state<Category[]>([]);
+	let incomeNames = $state<string[]>([]);
 	let budgets = $state<Budget[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
-	let saving = $state<string | null>(null);
+	let saving = $state(false);
+	let saved = $state<string | null>(null);
 
 	/**
-	 * Input values keyed by category id. `<input type="number">` coerces `bind:value`
-	 * to a number (and to `null` when cleared), so drafts must be numeric.
+	 * Input values keyed by category id. `MoneyInput` binds a number (or `null` when
+	 * cleared), so drafts are numeric.
 	 */
 	let drafts = $state<Record<string, number | null>>({});
 
@@ -29,7 +32,9 @@
 		error = null;
 		try {
 			const [cats, list] = await Promise.all([api.listCategories(), api.listBudgets(key)]);
-			categories = cats;
+			// Budgets cap spending; income categories have none.
+			categories = cats.filter((c) => c.kind !== 'income');
+			incomeNames = cats.filter((c) => c.kind === 'income').map((c) => c.name);
 			budgets = list;
 			drafts = Object.fromEntries(
 				cats.map((c) => [c.id, list.find((b) => b.categoryId === c.id)?.monthlyLimit ?? null])
@@ -46,38 +51,36 @@
 		load();
 	});
 
-	async function save(categoryId: string) {
-		const value = drafts[categoryId];
-		if (value === null || value === undefined) {
-			await clear(categoryId);
-			return;
-		}
-		if (!Number.isFinite(value) || value < 0) {
-			error = 'Budgets must be non-negative numbers.';
-			return;
-		}
-		saving = categoryId;
-		error = null;
-		try {
-			await api.setBudget(categoryId, value, key);
-			await load();
-		} catch (e) {
-			error = message(e);
-		} finally {
-			saving = null;
-		}
-	}
+	/** Rows whose field differs from the budget in force: a new limit, or a cleared one. */
+	const changes = $derived(
+		categories.filter((c) => {
+			const draft = drafts[c.id] ?? null;
+			const current = budgetByCategory.get(c.id) ?? null;
+			return draft !== current;
+		})
+	);
 
-	async function clear(categoryId: string) {
-		saving = categoryId;
+	async function saveAll(event: SubmitEvent) {
+		event.preventDefault();
+		if (changes.length === 0) return;
+		saving = true;
 		error = null;
+		saved = null;
+		const done: string[] = [];
 		try {
-			if (budgetByCategory.has(categoryId)) await api.deleteBudget(categoryId, key);
-			await load();
+			for (const category of changes) {
+				const value = drafts[category.id] ?? null;
+				if (value === null) await api.deleteBudget(category.id, key);
+				else await api.setBudget(category.id, value, key);
+				done.push(category.name);
+			}
+			saved = `Saved ${done.length === 1 ? done[0] : `${done.length} budgets`} from ${monthLabel(month)}.`;
 		} catch (e) {
-			error = message(e);
+			const left = changes.length - done.length;
+			error = `${message(e)}. ${done.length} saved, ${left} not saved; try again.`;
 		} finally {
-			saving = null;
+			saving = false;
+			await load();
 		}
 	}
 </script>
@@ -94,6 +97,9 @@
 <p class="muted">
 	A limit you save applies from {monthLabel(month)} onward; earlier months keep theirs. Clear a
 	field and save to stop that budget from {monthLabel(month)}.
+	{#if incomeNames.length > 0}
+		Income categories ({incomeNames.join(', ')}) have no budget.
+	{/if}
 </p>
 
 {#if error}
@@ -104,37 +110,39 @@
 	<p class="muted">Loading budgets for {monthLabel(month)}…</p>
 {:else if categories.length === 0}
 	<p class="muted">
-		Budgets are set per category, and there are none yet.
+		Budgets are set per spending category, and there are none yet.
 		<a href="/categories">Add a category</a> first.
 	</p>
 {:else}
-	<ul class="list">
-		{#each categories as category (category.id)}
-			<li class="card row">
-				<label for={`budget-${category.id}`}>{category.name}</label>
-				<div class="control">
-					<span class="symbol">{currency.symbol}</span>
-					<input
-						id={`budget-${category.id}`}
-						type="number"
-						inputmode="decimal"
-						min="0"
-						step="any"
-						placeholder="No budget"
-						bind:value={drafts[category.id]}
-					/>
-					<button
-						class="primary"
-						aria-label={`Save ${category.name} budget`}
-						disabled={saving === category.id}
-						onclick={() => save(category.id)}
-					>
-						{saving === category.id ? 'Saving…' : 'Save'}
-					</button>
-				</div>
-			</li>
-		{/each}
-	</ul>
+	<form onsubmit={saveAll}>
+		<ul class="list">
+			{#each categories as category (category.id)}
+				<li class="card row" class:changed={changes.includes(category)}>
+					<label for={`budget-${category.id}`}>{category.name}</label>
+					<div class="control">
+						<span class="symbol">{currency.symbol}</span>
+						<MoneyInput
+							id={`budget-${category.id}`}
+							placeholder="No budget"
+							bind:value={drafts[category.id]}
+						/>
+					</div>
+				</li>
+			{/each}
+		</ul>
+		<div class="actions">
+			<button class="primary" type="submit" disabled={saving || changes.length === 0}>
+				{saving
+					? 'Saving…'
+					: changes.length > 1
+						? `Save ${changes.length} budgets`
+						: 'Save budgets'}
+			</button>
+			<span class="muted" aria-live="polite">
+				{saved ?? (changes.length === 0 ? 'No unsaved changes.' : '')}
+			</span>
+		</div>
+	</form>
 {/if}
 
 <style>
@@ -164,8 +172,21 @@
 		color: var(--muted);
 	}
 
-	input {
-		width: 8rem;
+	.changed {
+		border-color: var(--action);
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		margin-top: 1rem;
+	}
+
+	/* The input lives inside MoneyInput, so the rule must reach past scoping. */
+	.control :global(input) {
+		width: 9rem;
 	}
 
 	label {

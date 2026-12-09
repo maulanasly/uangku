@@ -40,11 +40,34 @@ dark on-action on action 7.11, dark muted on surface 6.34, dark danger on bg 6.6
 Core colours: blue (action), neutrals, red (meaning: over budget). Accent: amber, used
 only for the pace marker.
 
+Red is a warning, not a decoration. Rows in a list never carry red buttons: removing an
+item from a list is a neutral button, and deleting a transaction lives on its own page.
+The one red button on a screen is the final destructive action of a detail page
+("Delete transaction", "Delete list"), always behind a confirmation. Each screen has
+at most one primary (blue) button for its main action; forms with several fields save
+them together.
+
 ## Typography
 
 System UI stack (`system-ui, -apple-system, Segoe UI, Roboto`). Reason: the Flutter app
 uses the platform font, so the web app should look native on the same device.
 Money uses `font-variant-numeric: tabular-nums` so amounts line up in lists and totals.
+
+## Money
+
+- Exact amounts (`formatExact`) wherever a single transaction, line, or input is shown:
+  the transaction list, scanner review, shopping list lines, amount notes, and every
+  money input. Rounding a ledger hides real money (Rp412.500 is not Rp413K).
+- Compact amounts (`formatMoney`, K/M/B) only for summaries and charts: the dashboard,
+  budget bars, analytics, and list estimates.
+- Each currency keeps its own grouping, decimal mark, and minor units: `Rp1.500.000`
+  with no cents, `$1,500.00`. Compact Rupiah uses the Indonesian decimal comma
+  (`Rp1,23M`) so a `.` always means thousands next to exact amounts. This differs from
+  the Flutter app, which shows `Rp1.23M`.
+- Money inputs group digits as they are typed (`MoneyInput`); quantities stay plain
+  number fields.
+- A total that differs from its items is kept and explained under the field, never
+  replaced by the item sum.
 Headings are sentence case at normal tracking; no uppercase labels.
 
 ## Shape

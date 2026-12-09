@@ -44,6 +44,15 @@ pub struct Credentials {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub email: String,
+    pub password: String,
+    /// One of [`CURRENCIES`]; the column default (`$`) applies when absent.
+    pub currency: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreferencesPatch {
     pub currency: Option<String>,
     pub theme: Option<String>,
@@ -82,11 +91,15 @@ async fn load_user(pool: &SqlitePool, id: &str) -> AppResult<User> {
 async fn register(
     State(state): State<AppState>,
     client: ClientKey,
-    Json(body): Json<Credentials>,
+    Json(body): Json<Registration>,
 ) -> AppResult<Response> {
     limit_auth(&state, &client)?;
     let email = normalize_email(&body.email)?;
     check_password(&body.password)?;
+    let currency = match body.currency.as_deref() {
+        Some(symbol) => check_currency(symbol)?,
+        None => "$",
+    };
     let password_hash = hash_password(&body.password)?;
     let user_id = Uuid::new_v4().to_string();
 
@@ -101,13 +114,16 @@ async fn register(
     }
 
     let mut tx = state.pool.begin().await?;
-    sqlx::query("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
-        .bind(&user_id)
-        .bind(&email)
-        .bind(&password_hash)
-        .bind(Utc::now().to_rfc3339())
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash, created_at, currency) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&user_id)
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(Utc::now().to_rfc3339())
+    .bind(currency)
+    .execute(&mut *tx)
+    .await?;
     auth::seed_categories(&mut tx, &user_id).await?;
     tx.commit().await?;
 
@@ -174,6 +190,16 @@ async fn logout(
     ))
 }
 
+fn check_currency(symbol: &str) -> AppResult<&'static str> {
+    CURRENCIES
+        .iter()
+        .find(|c| **c == symbol)
+        .copied()
+        .ok_or_else(|| {
+            AppError::validation(format!("currency must be one of {}", CURRENCIES.join(" ")))
+        })
+}
+
 async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<User>> {
     Ok(Json(load_user(&state.pool, &user.id).await?))
 }
@@ -184,12 +210,7 @@ async fn update_preferences(
     Json(body): Json<PreferencesPatch>,
 ) -> AppResult<Json<User>> {
     if let Some(currency) = &body.currency {
-        if !CURRENCIES.contains(&currency.as_str()) {
-            return Err(AppError::validation(format!(
-                "currency must be one of {}",
-                CURRENCIES.join(" ")
-            )));
-        }
+        check_currency(currency)?;
         sqlx::query("UPDATE users SET currency = ? WHERE id = ?")
             .bind(currency)
             .bind(&user.id)

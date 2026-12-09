@@ -14,11 +14,16 @@ use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::{AppState, error::AppError};
 
-/// Default category ids, matching the Flutter app's seeded categories.
-pub const DEFAULT_CATEGORIES: [(&str, &str, &str); 3] = [
-    ("cat_food", "Food & Dining", "restaurant"),
-    ("cat_transport", "Transportation", "directions_car"),
-    ("cat_salary", "Salary", "payments"),
+/// Default category ids, matching the Flutter app's seeded categories, with their kind.
+pub const DEFAULT_CATEGORIES: [(&str, &str, &str, &str); 3] = [
+    ("cat_food", "Food & Dining", "restaurant", "expense"),
+    (
+        "cat_transport",
+        "Transportation",
+        "directions_car",
+        "expense",
+    ),
+    ("cat_salary", "Salary", "payments", "income"),
 ];
 
 const SESSION_COOKIE: &str = "uangku_session";
@@ -97,14 +102,17 @@ pub async fn seed_categories(
     conn: &mut SqliteConnection,
     user_id: &str,
 ) -> Result<(), sqlx::Error> {
-    for (id, name, icon) in DEFAULT_CATEGORIES {
-        sqlx::query("INSERT INTO categories (user_id, id, name, icon) VALUES (?, ?, ?, ?)")
-            .bind(user_id)
-            .bind(id)
-            .bind(name)
-            .bind(icon)
-            .execute(&mut *conn)
-            .await?;
+    for (id, name, icon, kind) in DEFAULT_CATEGORIES {
+        sqlx::query(
+            "INSERT INTO categories (user_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(id)
+        .bind(name)
+        .bind(icon)
+        .bind(kind)
+        .execute(&mut *conn)
+        .await?;
     }
     Ok(())
 }

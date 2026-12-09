@@ -7,14 +7,17 @@
 
 	let { children }: LayoutProps = $props();
 
+	// The Flutter app's five tabs. Budgets and categories are set up occasionally, so
+	// they live under Settings (and the dashboard links to budgets) instead of the bar.
 	const links = [
-		{ href: '/dashboard', label: 'Dashboard' },
-		{ href: '/transactions', label: 'Transactions' },
-		{ href: '/analytics', label: 'Analytics' },
-		{ href: '/lists', label: 'Lists' },
-		{ href: '/budgets', label: 'Budgets' },
-		{ href: '/settings', label: 'Settings' }
+		{ href: '/dashboard', label: 'Dashboard', also: ['/scanner'] },
+		{ href: '/transactions', label: 'Transactions', also: [] },
+		{ href: '/analytics', label: 'Analytics', also: [] },
+		{ href: '/lists', label: 'Lists', also: [] },
+		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories'] }
 	];
+	const current = (link: (typeof links)[number]) =>
+		[link.href, ...link.also].some((p) => path === p || path.startsWith(`${p}/`));
 
 	const path = $derived(page.url.pathname);
 	const isPublic = $derived(path === '/login' || path === '/register');
@@ -55,6 +58,10 @@
 
 {#if isPublic}
 	<main class="standalone">
+		<p class="product">
+			<span class="brand">Uangku</span>
+			<span class="muted">See where the month's money goes, from receipts to budgets.</span>
+		</p>
 		{@render children()}
 	</main>
 {:else if auth.loading}
@@ -67,7 +74,7 @@
 			<a class="brand" href="/dashboard">Uangku</a>
 			<nav aria-label="Main">
 				{#each links as link (link.href)}
-					<a href={link.href} aria-current={path.startsWith(link.href) ? 'page' : undefined}>
+					<a href={link.href} aria-current={current(link) ? 'page' : undefined}>
 						{link.label}
 					</a>
 				{/each}
@@ -95,7 +102,14 @@
 	.standalone {
 		max-width: 420px;
 		margin: 0 auto;
-		padding: 4rem 1rem;
+		padding: 3rem 1rem;
+	}
+
+	.product {
+		display: grid;
+		gap: 0.15rem;
+		margin: 0 0 1.25rem;
+		text-align: center;
 	}
 
 	header {
@@ -152,13 +166,36 @@
 		font-size: 0.875rem;
 	}
 
+	/* Phones: the tabs become a bottom bar, in thumb reach and off the content's top. */
 	@media (max-width: 640px) {
+		.shell {
+			padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+		}
+
 		header {
-			gap: 0.5rem;
+			padding-bottom: 1rem;
 		}
 
 		nav {
-			width: 100%;
+			position: fixed;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 10;
+			display: grid;
+			grid-template-columns: repeat(5, minmax(0, 1fr));
+			gap: 0;
+			padding: 0.35rem 0.35rem calc(0.35rem + env(safe-area-inset-bottom));
+			background: var(--surface);
+			border-top: 1px solid var(--border);
+		}
+
+		/* Five equal tabs: labels stay on one line and shrink with very narrow screens. */
+		nav a {
+			justify-content: center;
+			padding: 0;
+			font-size: min(0.75rem, 3vw);
+			white-space: nowrap;
 		}
 	}
 </style>

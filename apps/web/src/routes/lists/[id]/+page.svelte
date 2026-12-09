@@ -1,10 +1,14 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
+	import MoneyInput from '#lib/components/MoneyInput.svelte';
+	import PhotoPicker from '#lib/components/PhotoPicker.svelte';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate, formatMoney } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
 	import { describeLine, expenseDraft, itemsFromScan, sumTotals } from '#lib/shopping.js';
 	import type {
 		Category,
@@ -47,8 +51,13 @@
 	let checkoutError = $state<string | null>(null);
 
 	const checked = $derived(list?.items.filter((i) => i.checked) ?? []);
+	// While the expense form is open the list is frozen, so the items being bought
+	// cannot change underneath it.
+	const locked = $derived(busy || checkout !== null);
 	const checkedTotal = $derived(sumTotals(checked));
-	const money = (amount: number) => formatMoney(amount, currency.symbol);
+	/** Exact amounts for lines and the expense; rounded only for the list's estimate. */
+	const money = (amount: number) => formatExact(amount, currency.symbol);
+	const roughly = (amount: number) => formatMoney(amount, currency.symbol);
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 	async function load(current: string) {
@@ -217,13 +226,15 @@
 		}
 	}
 
-	function startCheckout() {
+	async function startCheckout() {
 		checkout = expenseDraft(
 			checked,
-			categories.map((c) => c.id)
+			categories.filter((c) => c.kind !== 'income').map((c) => c.id)
 		);
 		checkoutError = null;
 		notice = null;
+		await tick();
+		document.getElementById('checkout-title')?.scrollIntoView({ block: 'start' });
 	}
 
 	async function saveExpense(input: TransactionInput) {
@@ -290,7 +301,7 @@
 	<p class="muted status money" aria-live="polite">
 		<a href="/lists">All lists</a> · {formatDate(list.date)}
 		· {`${list.checkedCount} of ${list.itemCount} checked`}
-		· estimated {money(list.estimatedTotal)}
+		· estimated {roughly(list.estimatedTotal)}
 	</p>
 
 	{#if error}
@@ -316,28 +327,14 @@
 			</label>
 			<label>
 				Unit price ({currency.symbol})
-				<input
-					type="number"
-					inputmode="decimal"
-					min="0"
-					step="any"
-					placeholder="Optional"
-					bind:value={newPrice}
-				/>
+				<MoneyInput placeholder="Optional" bind:value={newPrice} />
 			</label>
-			<button class="primary" type="submit" disabled={busy}>Add item</button>
+			<button class="primary" type="submit" disabled={locked}>Add to list</button>
 		</div>
 		<div class="photo">
-			<label class="picker">
-				Or read items from a photo of a list or receipt
-				<input
-					type="file"
-					accept="image/jpeg,image/png,image/webp"
-					capture="environment"
-					onchange={choosePhoto}
-				/>
-			</label>
-			<button type="button" onclick={readPhoto} disabled={!photo || scanning || busy}>
+			<p class="muted photo-hint">Or add items from a photo of a written list or a receipt.</p>
+			<PhotoPicker label="Choose a photo" fileName={photo?.name} onchange={choosePhoto} />
+			<button type="button" onclick={readPhoto} disabled={!photo || scanning || locked}>
 				{scanning ? 'Reading the photo…' : 'Add items from photo'}
 			</button>
 		</div>
@@ -361,14 +358,7 @@
 							</label>
 							<label>
 								Unit price ({currency.symbol})
-								<input
-									type="number"
-									inputmode="decimal"
-									min="0"
-									step="any"
-									placeholder="Optional"
-									bind:value={editPrice}
-								/>
+								<MoneyInput placeholder="Optional" bind:value={editPrice} />
 							</label>
 							<div class="edit-actions">
 								<button class="primary" type="submit" disabled={busy}>Save item</button>
@@ -380,7 +370,7 @@
 							<input
 								type="checkbox"
 								checked={item.checked}
-								disabled={busy}
+								disabled={locked}
 								onchange={() => toggle(item)}
 							/>
 							<span class="text">
@@ -389,11 +379,16 @@
 							</span>
 						</label>
 						<div class="item-actions">
-							<button onclick={() => startEdit(item)} aria-label={`Edit ${item.name}`}>Edit</button>
 							<button
-								class="danger"
+								onclick={() => startEdit(item)}
+								disabled={locked}
+								aria-label={`Edit ${item.name}`}
+							>
+								Edit
+							</button>
+							<button
 								onclick={() => removeItem(item)}
-								disabled={busy}
+								disabled={locked}
 								aria-label={`Delete ${item.name}`}
 							>
 								Delete
@@ -419,7 +414,7 @@
 			<h2 id="checkout-title">Check the expense</h2>
 			<p class="muted">
 				Add the shop and adjust the amount to match what you paid. Saving removes the ticked
-				items from this list.
+				items from this list; the list is locked until you save or cancel.
 			</p>
 			{#key checkout}
 				<TransactionForm
@@ -503,17 +498,10 @@
 		padding-top: 0.75rem;
 	}
 
-	.picker {
-		display: grid;
-		gap: 0.25rem;
+	.photo-hint {
+		margin: 0;
 		font-size: 0.875rem;
-		color: var(--muted);
-		flex: 1;
-		min-width: 0;
-	}
-
-	.picker input {
-		padding: 0.4rem;
+		flex-basis: 100%;
 	}
 
 	.items {

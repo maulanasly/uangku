@@ -19,6 +19,8 @@ pub struct Category {
     pub id: String,
     pub name: String,
     pub icon: String,
+    /// `expense` or `income`; a transaction's type follows its category.
+    pub kind: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,6 +29,7 @@ pub struct NewCategory {
     pub id: Option<String>,
     pub name: String,
     pub icon: String,
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +37,14 @@ pub struct NewCategory {
 pub struct CategoryPatch {
     pub name: Option<String>,
     pub icon: Option<String>,
+    pub kind: Option<String>,
+}
+
+fn check_kind(value: &str) -> AppResult<String> {
+    match value {
+        "expense" | "income" => Ok(value.to_string()),
+        _ => Err(AppError::validation("kind must be 'expense' or 'income'")),
+    }
 }
 
 pub fn router() -> Router<AppState> {
@@ -52,7 +63,7 @@ fn clean(value: &str, field: &str) -> AppResult<String> {
 
 async fn fetch(pool: &sqlx::SqlitePool, user_id: &str, id: &str) -> AppResult<Category> {
     sqlx::query_as::<_, Category>(
-        "SELECT id, name, icon FROM categories WHERE user_id = ? AND id = ?",
+        "SELECT id, name, icon, kind FROM categories WHERE user_id = ? AND id = ?",
     )
     .bind(user_id)
     .bind(id)
@@ -63,7 +74,7 @@ async fn fetch(pool: &sqlx::SqlitePool, user_id: &str, id: &str) -> AppResult<Ca
 
 async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Category>>> {
     let rows = sqlx::query_as::<_, Category>(
-        "SELECT id, name, icon FROM categories WHERE user_id = ? ORDER BY name",
+        "SELECT id, name, icon, kind FROM categories WHERE user_id = ? ORDER BY kind, name",
     )
     .bind(&user.id)
     .fetch_all(&state.pool)
@@ -82,16 +93,26 @@ async fn create(
     };
     let name = clean(&body.name, "name")?;
     let icon = clean(&body.icon, "icon")?;
+    let kind = check_kind(body.kind.as_deref().unwrap_or("expense"))?;
 
-    sqlx::query("INSERT INTO categories (user_id, id, name, icon) VALUES (?, ?, ?, ?)")
+    sqlx::query("INSERT INTO categories (user_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)")
         .bind(&user.id)
         .bind(&id)
         .bind(&name)
         .bind(&icon)
+        .bind(&kind)
         .execute(&state.pool)
         .await?;
 
-    Ok((StatusCode::CREATED, Json(Category { id, name, icon })))
+    Ok((
+        StatusCode::CREATED,
+        Json(Category {
+            id,
+            name,
+            icon,
+            kind,
+        }),
+    ))
 }
 
 async fn update(
@@ -107,14 +128,27 @@ async fn update(
     if let Some(icon) = body.icon {
         current.icon = clean(&icon, "icon")?;
     }
+    if let Some(kind) = body.kind {
+        current.kind = check_kind(&kind)?;
+    }
 
-    sqlx::query("UPDATE categories SET name = ?, icon = ? WHERE user_id = ? AND id = ?")
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("UPDATE categories SET name = ?, icon = ?, kind = ? WHERE user_id = ? AND id = ?")
         .bind(&current.name)
         .bind(&current.icon)
+        .bind(&current.kind)
         .bind(&user.id)
         .bind(&id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    // Its transactions follow, so spending totals never include income or vice versa.
+    sqlx::query("UPDATE transactions SET type = ? WHERE user_id = ? AND category = ?")
+        .bind(&current.kind)
+        .bind(&user.id)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
 
     Ok(Json(current))
 }

@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { amountNote, followsItemsInitially } from '#lib/amount.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { formatMoney, fromDateInput, toDateInput } from '#lib/format.js';
+	import { fromDateInput, toDateInput } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
+	import MoneyInput from './MoneyInput.svelte';
 	import type { Snippet } from 'svelte';
 	import type { Category, Transaction, TransactionInput } from '#lib/types.js';
 
@@ -9,7 +12,12 @@
 		initial?: Transaction;
 		submitting?: boolean;
 		error?: string | null;
-		/** Manual entry derives the amount from items; a scanned receipt keeps its own total. */
+		/**
+		 * Whether the amount may start out following the item sum. It does for new
+		 * entries and for saved ones whose amount equals their items; a scanned
+		 * receipt passes false so its printed total wins. Typing an amount always
+		 * stops it following.
+		 */
 		deriveAmountFromItems?: boolean;
 		onsubmit: (input: TransactionInput) => void;
 		oncancel: () => void;
@@ -63,13 +71,41 @@
 	let items = $state<ItemDraft[]>((initial?.items ?? []).map(toDraft));
 	let localError = $state<string | null>(null);
 
+	const groups = $derived([
+		{ label: 'Spending', items: categories.filter((c) => c.kind !== 'income') },
+		{ label: 'Income', items: categories.filter((c) => c.kind === 'income') }
+	]);
+	// The API derives the type from the category; sending it keeps the two in step.
+	const isIncome = $derived(categories.find((c) => c.id === category)?.kind === 'income');
+
 	const round = (value: number) => Math.round(value * 100) / 100;
 	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0), 0)));
-	// Like the Flutter app: with line items, the amount is their sum. A scanned
-	// receipt is the exception: its printed total already includes discounts.
-	const amount = $derived(
-		deriveAmountFromItems && items.length > 0 ? itemsTotal : manualAmount
+	// Like the Flutter app, a new entry's amount is the sum of its items. A saved or
+	// scanned total that differs (discount, tax, unlisted items) is kept, never
+	// silently replaced by the item sum.
+	/* svelte-ignore state_referenced_locally */
+	let following = $state(
+		followsItemsInitially(
+			deriveAmountFromItems,
+			initial?.amount,
+			round((initial?.items ?? []).reduce((sum, i) => sum + i.total, 0)),
+			initial?.items.length ?? 0
+		)
 	);
+	const amount = $derived(following && items.length > 0 ? itemsTotal : manualAmount);
+	const note_ = $derived(
+		amountNote(amount, itemsTotal, items.length, following, (v) => formatExact(v, currency.symbol))
+	);
+
+	function typeAmount(value: number | null) {
+		following = false;
+		manualAmount = value;
+	}
+
+	function useItemSum() {
+		following = true;
+		manualAmount = itemsTotal;
+	}
 
 	function updateTotal(item: ItemDraft) {
 		if (item.unitPrice !== null && item.quantity !== null) {
@@ -109,6 +145,7 @@
 			date: fromDateInput(date),
 			amount,
 			category,
+			type: isIncome ? 'income' : 'expense',
 			merchant: merchant.trim(),
 			note: note.trim(),
 			items: items.map((i) => ({
@@ -140,25 +177,25 @@
 			Merchant
 			<input bind:value={merchant} placeholder="e.g. Indomaret" />
 		</label>
-		{#if items.length === 0 || !deriveAmountFromItems}
+		<div class="amount">
 			<label>
 				Amount ({currency.symbol})
-				<input
-					type="number"
-					inputmode="decimal"
-					step="any"
-					min="0"
-					bind:value={manualAmount}
+				<MoneyInput
+					value={amount}
+					onvalue={typeAmount}
+					aria-describedby="amount-note"
 					required
 				/>
 			</label>
-		{:else}
-			<div class="derived">
-				<span>Amount</span>
-				<strong class="money">{formatMoney(itemsTotal, currency.symbol)}</strong>
-				<span class="muted">Sum of {items.length} item{items.length === 1 ? '' : 's'}</span>
-			</div>
-		{/if}
+			{#if note_.kind !== 'none'}
+				<p id="amount-note" class="note" class:differs={note_.kind === 'differs'}>
+					{note_.text}
+					{#if note_.kind === 'differs'}
+						<button type="button" class="link" onclick={useItemSum}>Use the item sum</button>
+					{/if}
+				</p>
+			{/if}
+		</div>
 	</div>
 
 	<label>
@@ -186,21 +223,15 @@
 				</label>
 				<label>
 					Unit price
-					<input
-						type="number"
-						step="any"
-						min="0"
-						bind:value={item.unitPrice}
-						oninput={() => updateTotal(item)}
-					/>
+					<MoneyInput bind:value={item.unitPrice} onvalue={() => updateTotal(item)} />
 				</label>
 				<label>
 					Total
-					<input type="number" step="any" min="0" bind:value={item.total} />
+					<MoneyInput bind:value={item.total} />
 				</label>
 				<button
 					type="button"
-					class="danger remove"
+					class="remove"
 					aria-label={`Remove item ${index + 1}`}
 					onclick={() => (items = items.filter((i) => i.key !== item.key))}
 				>
@@ -228,9 +259,11 @@
 </form>
 
 <style>
+	/* Breakpoints follow the form's own width, so it adapts beside the scanner photo too. */
 	form {
 		display: grid;
 		gap: 1rem;
+		container-type: inline-size;
 	}
 
 	.grid {
@@ -239,27 +272,43 @@
 		gap: 0.75rem;
 	}
 
-	@media (max-width: 640px) {
+	@container (max-width: 560px) {
 		.grid {
 			grid-template-columns: 1fr;
 		}
 	}
 
 	label,
-	.derived {
+	.amount {
 		display: grid;
 		gap: 0.25rem;
-		font-size: 0.875rem;
-		color: var(--muted);
 		align-content: start;
 	}
 
-	.derived strong {
-		font-size: 1.25rem;
+	.note {
+		margin: 0;
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+
+	/* A total that differs from its items is worth reading, so it uses body text. */
+	.note.differs {
 		color: var(--text);
-		min-height: 44px;
-		display: flex;
-		align-items: center;
+	}
+
+	.link {
+		display: inline;
+		min-height: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--action);
+		text-decoration: underline;
+		font: inherit;
+	}
+
+	.link:hover:not(:disabled) {
+		background: none;
 	}
 
 	fieldset {
@@ -283,7 +332,7 @@
 		align-items: end;
 	}
 
-	@media (max-width: 640px) {
+	@container (max-width: 560px) {
 		.item {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 			padding-bottom: 0.75rem;

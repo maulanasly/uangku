@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	axisLabel,
+	groupByMonth,
+	monthLabel,
 	dailyAllowance,
 	daysInMonth,
 	daysLeftInMonth,
@@ -64,10 +66,10 @@ describe('percentChange', () => {
 });
 
 describe('axisLabel', () => {
-	it('labels daily keys as month/day and monthly keys by month name', () => {
-		expect(axisLabel('2026-12-03', true)).toBe('12/3');
-		expect(axisLabel('2026-03-01', true)).toBe('3/1');
-		expect(axisLabel('2026-03', false)).toMatch(/Mar/);
+	it('labels days and months by name in the reader locale', () => {
+		expect(axisLabel('2026-12-03', true, 'en-US')).toBe('Dec 3');
+		expect(axisLabel('2026-12-03', true, 'id-ID')).toBe('3 Des');
+		expect(axisLabel('2026-03', false, 'en-US')).toBe('Mar');
 	});
 });
 
@@ -77,5 +79,31 @@ describe('monthPace', () => {
 		expect(monthPace(new Date(2026, 11, 1), now)).toBeCloseTo(3 / 31);
 		expect(monthPace(new Date(2026, 10, 1), now)).toBeNull();
 		expect(monthPace(new Date(2026, 11, 1), new Date(2026, 11, 31))).toBe(1);
+	});
+});
+
+describe('groupByMonth', () => {
+	it('keeps order and totals each local month', () => {
+		const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).toISOString();
+		const groups = groupByMonth([
+			{ date: at(2026, 12, 9), amount: 54300 },
+			{ date: at(2026, 12, 1), amount: 77400 },
+			{ date: at(2026, 11, 25), amount: 200000 }
+		]);
+		expect(groups.map((g) => [g.key, g.total, g.items.length])).toEqual([
+			['2026-12', 131700, 2],
+			['2026-11', 200000, 1]
+		]);
+		expect(groups[0].label).toBe(monthLabel(new Date(2026, 11, 1)));
+		expect(groupByMonth([])).toEqual([]);
+	});
+
+	it('keeps income out of the spent total', () => {
+		const at = (d: number) => new Date(2026, 11, d, 12).toISOString();
+		const [december] = groupByMonth([
+			{ date: at(9), amount: 54300, type: 'expense' },
+			{ date: at(1), amount: 5000000, type: 'income' }
+		]);
+		expect([december.total, december.received]).toEqual([54300, 5000000]);
 	});
 });
