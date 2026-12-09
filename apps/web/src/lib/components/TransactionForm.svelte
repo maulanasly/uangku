@@ -223,7 +223,7 @@
 				</label>
 				<button
 					type="button"
-					class="danger remove"
+					class="remove"
 					aria-label={`Remove item ${index + 1}`}
 					onclick={() => (items = items.filter((i) => i.key !== item.key))}
 				>
@@ -251,9 +251,11 @@
 </form>
 
 <style>
+	/* Breakpoints follow the form's own width, so it adapts beside the scanner photo too. */
 	form {
 		display: grid;
 		gap: 1rem;
+		container-type: inline-size;
 	}
 
 	.grid {
@@ -262,7 +264,7 @@
 		gap: 0.75rem;
 	}
 
-	@media (max-width: 640px) {
+	@container (max-width: 560px) {
 		.grid {
 			grid-template-columns: 1fr;
 		}
@@ -322,7 +324,7 @@
 		align-items: end;
 	}
 
-	@media (max-width: 640px) {
+	@container (max-width: 560px) {
 		.item {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 			padding-bottom: 0.75rem;

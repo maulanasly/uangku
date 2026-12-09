@@ -114,8 +114,10 @@ describe('uangku web', () => {
 
 	it('saves a budget for the shown month and shows progress with the pace marker', async () => {
 		await visit('/budgets');
+		assert.ok(await page.getByRole('button', { name: 'Save budgets' }).isDisabled(), 'nothing to save yet');
 		await page.locator('#budget-cat_food').fill('100');
-		await page.getByRole('button', { name: 'Save Food & Dining budget' }).click();
+		await page.getByRole('button', { name: 'Save budgets' }).click();
+		await page.getByText(/Saved Food & Dining from/).waitFor();
 		await page.waitForFunction(
 			() => document.querySelector('#budget-cat_food')?.value === '100'
 		);
@@ -184,7 +186,7 @@ describe('uangku web', () => {
 		assert.match(await row().textContent(), /Rp100/);
 
 		// A discount: the paid total is less than the items.
-		await row().locator('a').click();
+		await row().click();
 		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
 		await page.getByLabel(/^Amount/).fill('95');
 		assert.match(await page.locator('#amount-note').textContent(), /less than the 2 items/);
@@ -193,12 +195,21 @@ describe('uangku web', () => {
 		assert.match(await row().textContent(), /Rp95\b/);
 
 		// Opening and saving again must not replace it with the item sum.
-		await row().locator('a').click();
+		await row().click();
 		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
 		assert.equal(await page.getByLabel(/^Amount/).inputValue(), '95');
 		await page.getByRole('button', { name: 'Save transaction' }).click();
 		await atUrl(/\/transactions$/);
 		assert.match(await row().textContent(), /Rp95\b/);
+
+		// Deleting lives on the transaction itself, not on every row of the list.
+		assert.equal(await row().getByRole('button').count(), 0);
+		await row().click();
+		page.once('dialog', (d) => d.accept());
+		await page.getByRole('button', { name: 'Delete transaction' }).click();
+		await atUrl(/\/transactions$/);
+		await page.locator('.list').waitFor();
+		assert.equal(await row().count(), 0);
 	});
 
 	it('reads a receipt photo, reviews the draft, and saves it', async () => {

@@ -25,6 +25,23 @@
 			.finally(() => (loading = false));
 	});
 
+	let deleting = $state(false);
+
+	async function remove() {
+		if (!transaction) return;
+		const label = transaction.merchant || 'this transaction';
+		if (!confirm(`Delete ${label}? This also deletes its items and cannot be undone.`)) return;
+		deleting = true;
+		error = null;
+		try {
+			await api.deleteTransaction(id);
+			await goto('/transactions');
+		} catch (e) {
+			error = `Could not delete it: ${e instanceof Error ? e.message : String(e)}. Try again.`;
+			deleting = false;
+		}
+	}
+
 	async function save(input: TransactionInput) {
 		submitting = true;
 		error = null;
@@ -43,6 +60,11 @@
 
 <div class="page-header">
 	<h1>Edit transaction</h1>
+	{#if transaction}
+		<button class="danger" onclick={remove} disabled={deleting || submitting}>
+			{deleting ? 'Deleting…' : 'Delete transaction'}
+		</button>
+	{/if}
 </div>
 
 {#if loading}

@@ -147,7 +147,7 @@
 		<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange={choose} />
 	</label>
 
-	{#if previewUrl}
+	{#if previewUrl && !result}
 		<img class="preview" src={previewUrl} alt="The receipt you chose" />
 	{/if}
 
@@ -171,78 +171,129 @@
 {/if}
 
 {#if result && draft}
-	<section class="card" aria-labelledby="review-title">
-		<h2 id="review-title">Check what was read</h2>
-		<p class="source muted">
-			<span class="badge">{providerLabel}</span>
-			{#if result.receipt.receiptId}· receipt {result.receipt.receiptId}{/if}
-			{#if result.receipt.paymentMethod}· paid by {result.receipt.paymentMethod}{/if}
-			{#if result.receipt.storeAddress}· {result.receipt.storeAddress}{/if}
-		</p>
-
-		{#if result.receipt.reconciliationWarning}
-			<p class="warning" role="status">{result.receipt.reconciliationWarning}</p>
+	<!-- The photo stays in view beside the fields, so each value can be checked against it. -->
+	<div class="review-layout">
+		{#if previewUrl}
+			<figure class="photo">
+				<img src={previewUrl} alt="The receipt being checked" />
+			</figure>
 		{/if}
+		<div class="review-main">
+			<section class="card" aria-labelledby="review-title">
+				<h2 id="review-title">Check what was read</h2>
+				<p class="source muted">
+					<span class="badge">{providerLabel}</span>
+					{#if result.receipt.receiptId}· receipt {result.receipt.receiptId}{/if}
+					{#if result.receipt.paymentMethod}· paid by {result.receipt.paymentMethod}{/if}
+					{#if result.receipt.storeAddress}· {result.receipt.storeAddress}{/if}
+				</p>
 
-		{#if result.receipt.items.length === 0}
-			<p class="warning" role="status">
-				No line items were found. Check the amount and add items by hand if you need them.
-			</p>
-		{/if}
-
-		<dl class="summary money">
-			<div><dt>Total</dt><dd>{formatExact(draft.amount, currency.symbol)}</dd></div>
-			{#if result.receipt.subtotal != null}
-				<div><dt>Subtotal</dt><dd>{formatExact(result.receipt.subtotal, currency.symbol)}</dd></div>
-			{/if}
-			{#if result.receipt.totalDiscount != null}
-				<div>
-					<dt>Discount</dt>
-					<dd>{formatExact(result.receipt.totalDiscount, currency.symbol)}</dd>
-				</div>
-			{/if}
-			{#if result.receipt.changeDue != null}
-				<div><dt>Change</dt><dd>{formatExact(result.receipt.changeDue, currency.symbol)}</dd></div>
-			{/if}
-		</dl>
-
-		{#if result.receipt.rawText}
-			<details bind:open={rawOpen}>
-				<summary>Text read from the image</summary>
-				<pre>{result.receipt.rawText}</pre>
-			</details>
-		{/if}
-	</section>
-
-	{#key result}
-		<TransactionForm
-			{categories}
-			initial={draft}
-			deriveAmountFromItems={false}
-			submitting={saving}
-			{error}
-			onsubmit={save}
-			oncancel={() => goto('/transactions')}
-		>
-			{#snippet beforeActions()}
-				{#if result?.scanId}
-					<label class="verify">
-						<input type="checkbox" bind:checked={scanVerified} />
-						<span>
-							These values match the receipt
-							<span class="muted">
-								This scan is kept on the server as training data. Tick this after fixing the
-								fields so it can be used as a correct example.
-							</span>
-						</span>
-					</label>
+				{#if result.receipt.reconciliationWarning}
+					<p class="warning" role="status">{result.receipt.reconciliationWarning}</p>
 				{/if}
-			{/snippet}
-		</TransactionForm>
-	{/key}
+
+				{#if result.receipt.items.length === 0}
+					<p class="warning" role="status">
+						No line items were found. Check the amount and add items by hand if you need them.
+					</p>
+				{/if}
+
+				<dl class="summary money">
+					<div><dt>Total</dt><dd>{formatExact(draft.amount, currency.symbol)}</dd></div>
+					{#if result.receipt.subtotal != null}
+						<div><dt>Subtotal</dt><dd>{formatExact(result.receipt.subtotal, currency.symbol)}</dd></div>
+					{/if}
+					{#if result.receipt.totalDiscount != null}
+						<div>
+							<dt>Discount</dt>
+							<dd>{formatExact(result.receipt.totalDiscount, currency.symbol)}</dd>
+						</div>
+					{/if}
+					{#if result.receipt.changeDue != null}
+						<div><dt>Change</dt><dd>{formatExact(result.receipt.changeDue, currency.symbol)}</dd></div>
+					{/if}
+				</dl>
+
+				{#if result.receipt.rawText}
+					<details bind:open={rawOpen}>
+						<summary>Text read from the image</summary>
+						<pre>{result.receipt.rawText}</pre>
+					</details>
+				{/if}
+			</section>
+
+			{#key result}
+				<TransactionForm
+					{categories}
+					initial={draft}
+					deriveAmountFromItems={false}
+					submitting={saving}
+					{error}
+					onsubmit={save}
+					oncancel={() => goto('/transactions')}
+				>
+					{#snippet beforeActions()}
+						{#if result?.scanId}
+							<label class="verify">
+								<input type="checkbox" bind:checked={scanVerified} />
+								<span>
+									These values match the receipt
+									<span class="muted">
+										This scan is kept on the server as training data. Tick this after fixing the
+										fields so it can be used as a correct example.
+									</span>
+								</span>
+							</label>
+						{/if}
+					{/snippet}
+				</TransactionForm>
+			{/key}
+		</div>
+	</div>
 {/if}
 
 <style>
+	.review-layout {
+		display: grid;
+		gap: 1rem;
+	}
+
+	.review-main {
+		display: grid;
+		gap: 1rem;
+		min-width: 0;
+	}
+
+	.photo {
+		margin: 0;
+	}
+
+	.photo img {
+		display: block;
+		width: 100%;
+		max-height: 50vh;
+		object-fit: contain;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-alt);
+	}
+
+	@media (min-width: 900px) {
+		.review-layout {
+			grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+			align-items: start;
+		}
+
+		.photo {
+			position: sticky;
+			top: 1rem;
+		}
+
+		.photo img {
+			max-height: calc(100vh - 2rem);
+		}
+	}
+
 	.upload {
 		display: grid;
 		gap: 0.75rem;

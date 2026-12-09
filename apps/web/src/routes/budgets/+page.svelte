@@ -12,7 +12,8 @@
 	let budgets = $state<Budget[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
-	let saving = $state<string | null>(null);
+	let saving = $state(false);
+	let saved = $state<string | null>(null);
 
 	/**
 	 * Input values keyed by category id. `MoneyInput` binds a number (or `null` when
@@ -47,38 +48,36 @@
 		load();
 	});
 
-	async function save(categoryId: string) {
-		const value = drafts[categoryId];
-		if (value === null || value === undefined) {
-			await clear(categoryId);
-			return;
-		}
-		if (!Number.isFinite(value) || value < 0) {
-			error = 'Budgets must be non-negative numbers.';
-			return;
-		}
-		saving = categoryId;
-		error = null;
-		try {
-			await api.setBudget(categoryId, value, key);
-			await load();
-		} catch (e) {
-			error = message(e);
-		} finally {
-			saving = null;
-		}
-	}
+	/** Rows whose field differs from the budget in force: a new limit, or a cleared one. */
+	const changes = $derived(
+		categories.filter((c) => {
+			const draft = drafts[c.id] ?? null;
+			const current = budgetByCategory.get(c.id) ?? null;
+			return draft !== current;
+		})
+	);
 
-	async function clear(categoryId: string) {
-		saving = categoryId;
+	async function saveAll(event: SubmitEvent) {
+		event.preventDefault();
+		if (changes.length === 0) return;
+		saving = true;
 		error = null;
+		saved = null;
+		const done: string[] = [];
 		try {
-			if (budgetByCategory.has(categoryId)) await api.deleteBudget(categoryId, key);
-			await load();
+			for (const category of changes) {
+				const value = drafts[category.id] ?? null;
+				if (value === null) await api.deleteBudget(category.id, key);
+				else await api.setBudget(category.id, value, key);
+				done.push(category.name);
+			}
+			saved = `Saved ${done.length === 1 ? done[0] : `${done.length} budgets`} from ${monthLabel(month)}.`;
 		} catch (e) {
-			error = message(e);
+			const left = changes.length - done.length;
+			error = `${message(e)}. ${done.length} saved, ${left} not saved; try again.`;
 		} finally {
-			saving = null;
+			saving = false;
+			await load();
 		}
 	}
 </script>
@@ -109,29 +108,35 @@
 		<a href="/categories">Add a category</a> first.
 	</p>
 {:else}
-	<ul class="list">
-		{#each categories as category (category.id)}
-			<li class="card row">
-				<label for={`budget-${category.id}`}>{category.name}</label>
-				<div class="control">
-					<span class="symbol">{currency.symbol}</span>
-					<MoneyInput
-						id={`budget-${category.id}`}
-						placeholder="No budget"
-						bind:value={drafts[category.id]}
-					/>
-					<button
-						class="primary"
-						aria-label={`Save ${category.name} budget`}
-						disabled={saving === category.id}
-						onclick={() => save(category.id)}
-					>
-						{saving === category.id ? 'Saving…' : 'Save'}
-					</button>
-				</div>
-			</li>
-		{/each}
-	</ul>
+	<form onsubmit={saveAll}>
+		<ul class="list">
+			{#each categories as category (category.id)}
+				<li class="card row" class:changed={changes.includes(category)}>
+					<label for={`budget-${category.id}`}>{category.name}</label>
+					<div class="control">
+						<span class="symbol">{currency.symbol}</span>
+						<MoneyInput
+							id={`budget-${category.id}`}
+							placeholder="No budget"
+							bind:value={drafts[category.id]}
+						/>
+					</div>
+				</li>
+			{/each}
+		</ul>
+		<div class="actions">
+			<button class="primary" type="submit" disabled={saving || changes.length === 0}>
+				{saving
+					? 'Saving…'
+					: changes.length > 1
+						? `Save ${changes.length} budgets`
+						: 'Save budgets'}
+			</button>
+			<span class="muted" aria-live="polite">
+				{saved ?? (changes.length === 0 ? 'No unsaved changes.' : '')}
+			</span>
+		</div>
+	</form>
 {/if}
 
 <style>
@@ -159,6 +164,18 @@
 
 	.symbol {
 		color: var(--muted);
+	}
+
+	.changed {
+		border-color: var(--action);
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		margin-top: 1rem;
 	}
 
 	/* The input lives inside MoneyInput, so the rule must reach past scoping. */

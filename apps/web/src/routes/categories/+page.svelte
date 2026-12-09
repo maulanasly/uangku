@@ -117,7 +117,7 @@
 					>
 						Rename
 					</button>
-					<button class="danger" onclick={() => remove(c)}>Delete</button>
+					<button onclick={() => remove(c)}>Delete</button>
 				{/if}
 			</li>
 		{/each}

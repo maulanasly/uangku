@@ -40,6 +40,13 @@ dark on-action on action 7.11, dark muted on surface 6.34, dark danger on bg 6.6
 Core colours: blue (action), neutrals, red (meaning: over budget). Accent: amber, used
 only for the pace marker.
 
+Red is a warning, not a decoration. Rows in a list never carry red buttons: removing an
+item from a list is a neutral button, and deleting a transaction lives on its own page.
+The one red button on a screen is the final destructive action of a detail page
+("Delete transaction", "Delete list"), always behind a confirmation. Each screen has
+at most one primary (blue) button for its main action; forms with several fields save
+them together.
+
 ## Typography
 
 System UI stack (`system-ui, -apple-system, Segoe UI, Roboto`). Reason: the Flutter app

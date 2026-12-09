@@ -381,7 +381,6 @@
 						<div class="item-actions">
 							<button onclick={() => startEdit(item)} aria-label={`Edit ${item.name}`}>Edit</button>
 							<button
-								class="danger"
 								onclick={() => removeItem(item)}
 								disabled={busy}
 								aria-label={`Delete ${item.name}`}

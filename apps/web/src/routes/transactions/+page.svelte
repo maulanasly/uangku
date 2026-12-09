@@ -48,17 +48,6 @@
 		const timer = setTimeout(load, 200);
 		return () => clearTimeout(timer);
 	});
-
-	async function remove(transaction: Transaction) {
-		const label = transaction.merchant || 'this transaction';
-		if (!confirm(`Delete ${label}? This also deletes its items.`)) return;
-		try {
-			await api.deleteTransaction(transaction.id);
-			transactions = transactions.filter((t) => t.id !== transaction.id);
-		} catch (e) {
-			error = `could not delete it (${e instanceof Error ? e.message : String(e)})`;
-		}
-	}
 </script>
 
 <svelte:head><title>Transactions · Uangku</title></svelte:head>
@@ -133,22 +122,17 @@
 	</p>
 	<ul class="list">
 		{#each transactions as t (t.id)}
-			<li class="card row">
-				<a class="main" href={`/transactions/${encodeURIComponent(t.id)}`}>
-					<span class="merchant">{t.merchant || 'No merchant'}</span>
-					<span class="muted meta">
-						{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
-						{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
+			<li>
+				<a class="card row" href={`/transactions/${encodeURIComponent(t.id)}`}>
+					<span class="main">
+						<span class="merchant">{t.merchant || 'No merchant'}</span>
+						<span class="muted meta">
+							{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
+							{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
+						</span>
 					</span>
+					<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
 				</a>
-				<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
-				<button
-					class="danger"
-					onclick={() => remove(t)}
-					aria-label={`Delete ${t.merchant || 'transaction'} from ${formatDate(t.date)}`}
-				>
-					Delete
-				</button>
 			</li>
 		{/each}
 	</ul>
@@ -184,7 +168,16 @@
 		}
 	}
 
-	.main:hover .merchant {
+	.row {
+		text-decoration: none;
+		color: inherit;
+	}
+
+	.row:hover {
+		background: var(--surface-alt);
+	}
+
+	.row:hover .merchant {
 		text-decoration: underline;
 	}
 
@@ -206,8 +199,6 @@
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		text-decoration: none;
-		color: inherit;
 		min-width: 0;
 	}
 
@@ -238,9 +229,4 @@
 		margin: 0;
 	}
 
-	@media (max-width: 480px) {
-		.row {
-			flex-wrap: wrap;
-		}
-	}
 </style>

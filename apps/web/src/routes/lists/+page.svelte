@@ -108,7 +108,7 @@
 						{/if}
 					</span>
 				</a>
-				<button class="danger" onclick={() => remove(list)} aria-label={`Delete ${list.name}`}>
+				<button onclick={() => remove(list)} aria-label={`Delete ${list.name}`}>
 					Delete
 				</button>
 			</li>
