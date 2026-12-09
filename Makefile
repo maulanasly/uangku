@@ -105,7 +105,7 @@ preview: ## Serve the last SPA build on :4173
 	cd $(WEB_DIR) && npm run preview
 
 backup: ## Snapshot the local development database into ./backups
-	cd $(API_DIR) && cargo run -q -- --backup ../backups 7
+	cd $(API_DIR) && cargo run -q -- --backup $(abspath backups) 7
 
 # Point UANGKU_SCAN_CAPTURE_DIR and UANGKU_DATABASE_URL at the VPS paths when running
 # the binary there; locally this exports the development database's scans.
