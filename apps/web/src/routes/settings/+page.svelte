@@ -86,12 +86,49 @@
 	</fieldset>
 </div>
 
-<p class="muted more">
-	Category names are edited in <a href="/categories">Categories</a>; monthly limits in
-	<a href="/budgets">Budgets</a>.
-</p>
+<section class="card plan" aria-labelledby="plan-title">
+	<h2 id="plan-title">Budgets and categories</h2>
+	<ul>
+		<li>
+			<a href="/budgets">Budgets</a>
+			<span class="muted">Monthly limit per category, shown on the dashboard.</span>
+		</li>
+		<li>
+			<a href="/categories">Categories</a>
+			<span class="muted">Add, rename, or delete the categories transactions use.</span>
+		</li>
+	</ul>
+</section>
 
 <style>
+	.plan {
+		margin-top: 1rem;
+	}
+
+	.plan ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+	}
+
+	.plan li {
+		display: grid;
+		gap: 0.1rem;
+		padding: 0.6rem 0;
+		border-top: 1px solid var(--border);
+	}
+
+	.plan li:first-child {
+		border-top: 0;
+		padding-top: 0;
+	}
+
+	.plan a {
+		font-weight: 600;
+		min-height: 0;
+	}
+
 	.intro {
 		margin: 0 0 0.5rem;
 	}
@@ -163,7 +200,4 @@
 		cursor: pointer;
 	}
 
-	.more {
-		margin-top: 1.25rem;
-	}
 </style>

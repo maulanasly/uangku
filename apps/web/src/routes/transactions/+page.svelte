@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
+	import { groupByMonth } from '#lib/dates.js';
 	import { formatDate } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
 	import type { Category, Transaction, TransactionQuery } from '#lib/types.js';
@@ -12,11 +13,26 @@
 
 	let search = $state('');
 	let category = $state('');
-	let sort = $state<'date' | 'amount'>('date');
-	let direction = $state<'asc' | 'desc'>('desc');
+	const orders = {
+		newest: { label: 'Newest first', sort: 'date', direction: 'desc' },
+		oldest: { label: 'Oldest first', sort: 'date', direction: 'asc' },
+		largest: { label: 'Largest first', sort: 'amount', direction: 'desc' },
+		smallest: { label: 'Smallest first', sort: 'amount', direction: 'asc' }
+	} as const;
+	let order = $state<keyof typeof orders>('newest');
+	const sort = $derived(orders[order].sort);
+	const direction = $derived(orders[order].direction);
 
 	const categoryNames = $derived(new Map(categories.map((c) => [c.id, c.name])));
 	const total = $derived(transactions.reduce((sum, t) => sum + t.amount, 0));
+	// By date, rows group into months with a subtotal each; by amount, one flat list.
+	const groups = $derived(
+		sort === 'date'
+			? groupByMonth(transactions)
+			: [{ key: 'all', label: '', total, items: transactions }]
+	);
+	const filtering = $derived(search !== '' || category !== '');
+	const empty = $derived(!loading && !error && transactions.length === 0 && !filtering);
 
 	let requestId = 0;
 
@@ -60,35 +76,31 @@
 	</div>
 </div>
 
-<div class="filters card">
-	<label class="search">
-		Search
-		<input type="search" placeholder="Merchant or note" bind:value={search} />
-	</label>
-	<label>
-		Category
-		<select bind:value={category}>
-			<option value="">All categories</option>
-			{#each categories as c (c.id)}
-				<option value={c.id}>{c.name}</option>
-			{/each}
-		</select>
-	</label>
-	<label>
-		Sort by
-		<select bind:value={sort}>
-			<option value="date">Date</option>
-			<option value="amount">Amount</option>
-		</select>
-	</label>
-	<label>
-		Order
-		<select bind:value={direction}>
-			<option value="desc">{sort === 'date' ? 'Newest first' : 'Largest first'}</option>
-			<option value="asc">{sort === 'date' ? 'Oldest first' : 'Smallest first'}</option>
-		</select>
-	</label>
-</div>
+{#if !empty}
+	<div class="filters card">
+		<label class="search">
+			Search
+			<input type="search" placeholder="Merchant or note" bind:value={search} />
+		</label>
+		<label>
+			Category
+			<select bind:value={category}>
+				<option value="">All categories</option>
+				{#each categories as c (c.id)}
+					<option value={c.id}>{c.name}</option>
+				{/each}
+			</select>
+		</label>
+		<label>
+			Sort
+			<select bind:value={order}>
+				{#each Object.entries(orders) as [value, option] (value)}
+					<option {value}>{option.label}</option>
+				{/each}
+			</select>
+		</label>
+	</div>
+{/if}
 
 {#if error}
 	<p class="error" role="alert">
@@ -112,30 +124,45 @@
 				Clear filters
 			</button>
 		{:else}
-			<p>No transactions yet. Each one you add shows up here and on the dashboard.</p>
-			<a class="button primary" href="/transactions/new">Add your first transaction</a>
+			<p>
+				No transactions yet. Use <strong>Add transaction</strong> to enter one, or
+				<strong>Scan receipt</strong> to fill one in from a photo. Each one shows up here and on
+				the dashboard.
+			</p>
 		{/if}
 	</div>
 {:else}
 	<p class="muted summary money" aria-live="polite">
-		{transactions.length} shown, {formatExact(total, currency.symbol)} in total
+		{transactions.length} shown{groups.length === 1
+			? `, ${formatExact(total, currency.symbol)} in total`
+			: ` across ${groups.length} months`}
 	</p>
-	<ul class="list">
-		{#each transactions as t (t.id)}
-			<li>
-				<a class="card row" href={`/transactions/${encodeURIComponent(t.id)}`}>
-					<span class="main">
-						<span class="merchant">{t.merchant || 'No merchant'}</span>
-						<span class="muted meta">
-							{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
-							{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
-						</span>
-					</span>
-					<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
-				</a>
-			</li>
-		{/each}
-	</ul>
+	{#each groups as group (group.key)}
+		<section class="group" aria-label={group.label || 'Transactions'}>
+			{#if group.label}
+				<h2 class="month money">
+					<span>{group.label}</span>
+					<span class="muted">{formatExact(group.total, currency.symbol)}</span>
+				</h2>
+			{/if}
+			<ul class="list">
+				{#each group.items as t (t.id)}
+					<li>
+						<a class="card row" href={`/transactions/${encodeURIComponent(t.id)}`}>
+							<span class="main">
+								<span class="merchant">{t.merchant || 'No merchant'}</span>
+								<span class="muted meta">
+									{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
+									{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
+								</span>
+							</span>
+							<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/each}
 {/if}
 
 <style>
@@ -147,7 +174,7 @@
 
 	.filters {
 		display: grid;
-		grid-template-columns: 2fr 1fr 1fr 1fr;
+		grid-template-columns: 2fr 1fr 1fr;
 		gap: 0.5rem;
 		margin-bottom: 1rem;
 	}
@@ -212,6 +239,22 @@
 
 	.amount {
 		white-space: nowrap;
+	}
+
+	.group + .group {
+		margin-top: 1.25rem;
+	}
+
+	.month {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		margin: 0 0 0.5rem;
+		font-size: 0.95rem;
+	}
+
+	.month .muted {
+		font-weight: 400;
 	}
 
 	.summary {

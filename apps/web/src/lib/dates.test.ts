@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	axisLabel,
+	groupByMonth,
+	monthLabel,
 	dailyAllowance,
 	daysInMonth,
 	daysLeftInMonth,
@@ -77,5 +79,22 @@ describe('monthPace', () => {
 		expect(monthPace(new Date(2026, 11, 1), now)).toBeCloseTo(3 / 31);
 		expect(monthPace(new Date(2026, 10, 1), now)).toBeNull();
 		expect(monthPace(new Date(2026, 11, 1), new Date(2026, 11, 31))).toBe(1);
+	});
+});
+
+describe('groupByMonth', () => {
+	it('keeps order and totals each local month', () => {
+		const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).toISOString();
+		const groups = groupByMonth([
+			{ date: at(2026, 12, 9), amount: 54300 },
+			{ date: at(2026, 12, 1), amount: 77400 },
+			{ date: at(2026, 11, 25), amount: 200000 }
+		]);
+		expect(groups.map((g) => [g.key, g.total, g.items.length])).toEqual([
+			['2026-12', 131700, 2],
+			['2026-11', 200000, 1]
+		]);
+		expect(groups[0].label).toBe(monthLabel(new Date(2026, 11, 1)));
+		expect(groupByMonth([])).toEqual([]);
 	});
 });

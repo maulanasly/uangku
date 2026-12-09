@@ -246,7 +246,7 @@ describe('uangku web', () => {
 			await page.getByLabel('Item', { exact: true }).fill(name);
 			await page.getByLabel('Quantity').first().fill(quantity);
 			await page.getByLabel(/^Unit price/).first().fill(price);
-			await page.getByRole('button', { name: 'Add item', exact: true }).click();
+			await page.getByRole('button', { name: 'Add to list' }).click();
 			await page.locator('.item', { hasText: name }).waitFor();
 		}
 		assert.match(await page.locator('.status').textContent(), /0 of 3 checked/);

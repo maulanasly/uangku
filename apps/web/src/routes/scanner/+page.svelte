@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
+	import PhotoPicker from '#lib/components/PhotoPicker.svelte';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatExact } from '#lib/money.js';
@@ -139,13 +140,10 @@
 <section class="card upload" aria-labelledby="upload-title">
 	<h2 id="upload-title">Photo of the receipt</h2>
 	<p class="muted">
-		Fill the frame with the receipt, keep it flat, and avoid shadows. The image is read on the
-		server; if local OCR cannot make sense of it, it is sent to the configured vision model.
+		Fill the frame with the receipt, keep it flat, and avoid shadows. You check every field
+		before anything is saved.
 	</p>
-	<label class="picker">
-		Choose a photo
-		<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange={choose} />
-	</label>
+	<PhotoPicker label="Take or choose a photo" fileName={file?.name} onchange={choose} />
 
 	{#if previewUrl && !result}
 		<img class="preview" src={previewUrl} alt="The receipt you chose" />
@@ -304,18 +302,6 @@
 		margin: 0;
 	}
 
-	.picker {
-		display: grid;
-		gap: 0.25rem;
-		font-weight: 600;
-		max-width: 22rem;
-	}
-
-	.picker input {
-		font-weight: 400;
-		padding: 0.4rem;
-		background: var(--surface);
-	}
 
 	.preview {
 		max-width: min(100%, 360px);

@@ -119,3 +119,36 @@ export function percentChange(current: number, previous: number): number | null 
 	if (previous <= 0) return null;
 	return ((current - previous) / previous) * 100;
 }
+
+export interface MonthGroup<T> {
+	/** `YYYY-MM` in local time. */
+	key: string;
+	label: string;
+	total: number;
+	items: T[];
+}
+
+/**
+ * Groups items already sorted by date into local calendar months, keeping their order,
+ * so a list spanning months shows a subtotal per month instead of one mixed total.
+ */
+export function groupByMonth<T extends { date: string; amount: number }>(items: T[]): MonthGroup<T>[] {
+	const groups: MonthGroup<T>[] = [];
+	for (const item of items) {
+		const date = new Date(item.date);
+		const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+		let group = groups.at(-1);
+		if (!group || group.key !== key) {
+			group = {
+				key,
+				label: monthLabel(new Date(date.getFullYear(), date.getMonth(), 1)),
+				total: 0,
+				items: []
+			};
+			groups.push(group);
+		}
+		group.items.push(item);
+		group.total += item.amount;
+	}
+	return groups;
+}
