@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { formatDate, formatMoney } from '#lib/format.js';
+	import { formatDate } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
 	import type { Category, Transaction, TransactionQuery } from '#lib/types.js';
 
 	let categories = $state<Category[]>([]);
@@ -128,7 +129,7 @@
 	</div>
 {:else}
 	<p class="muted summary money" aria-live="polite">
-		{transactions.length} shown, {formatMoney(total, currency.symbol)} in total
+		{transactions.length} shown, {formatExact(total, currency.symbol)} in total
 	</p>
 	<ul class="list">
 		{#each transactions as t (t.id)}
@@ -140,7 +141,7 @@
 						{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
 					</span>
 				</a>
-				<strong class="amount money">{formatMoney(t.amount, currency.symbol)}</strong>
+				<strong class="amount money">{formatExact(t.amount, currency.symbol)}</strong>
 				<button
 					class="danger"
 					onclick={() => remove(t)}

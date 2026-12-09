@@ -2,9 +2,11 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
+	import MoneyInput from '#lib/components/MoneyInput.svelte';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate, formatMoney } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
 	import { describeLine, expenseDraft, itemsFromScan, sumTotals } from '#lib/shopping.js';
 	import type {
 		Category,
@@ -48,7 +50,9 @@
 
 	const checked = $derived(list?.items.filter((i) => i.checked) ?? []);
 	const checkedTotal = $derived(sumTotals(checked));
-	const money = (amount: number) => formatMoney(amount, currency.symbol);
+	/** Exact amounts for lines and the expense; rounded only for the list's estimate. */
+	const money = (amount: number) => formatExact(amount, currency.symbol);
+	const roughly = (amount: number) => formatMoney(amount, currency.symbol);
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 	async function load(current: string) {
@@ -290,7 +294,7 @@
 	<p class="muted status money" aria-live="polite">
 		<a href="/lists">All lists</a> · {formatDate(list.date)}
 		· {`${list.checkedCount} of ${list.itemCount} checked`}
-		· estimated {money(list.estimatedTotal)}
+		· estimated {roughly(list.estimatedTotal)}
 	</p>
 
 	{#if error}
@@ -316,14 +320,7 @@
 			</label>
 			<label>
 				Unit price ({currency.symbol})
-				<input
-					type="number"
-					inputmode="decimal"
-					min="0"
-					step="any"
-					placeholder="Optional"
-					bind:value={newPrice}
-				/>
+				<MoneyInput placeholder="Optional" bind:value={newPrice} />
 			</label>
 			<button class="primary" type="submit" disabled={busy}>Add item</button>
 		</div>
@@ -361,14 +358,7 @@
 							</label>
 							<label>
 								Unit price ({currency.symbol})
-								<input
-									type="number"
-									inputmode="decimal"
-									min="0"
-									step="any"
-									placeholder="Optional"
-									bind:value={editPrice}
-								/>
+								<MoneyInput placeholder="Optional" bind:value={editPrice} />
 							</label>
 							<div class="edit-actions">
 								<button class="primary" type="submit" disabled={busy}>Save item</button>

@@ -63,8 +63,8 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 
 	return {
 		me: () => request<User>('GET', '/api/auth/me'),
-		register: (email: string, password: string) =>
-			request<User>('POST', '/api/auth/register', { email, password }),
+		register: (email: string, password: string, currency?: string) =>
+			request<User>('POST', '/api/auth/register', { email, password, currency }),
 		login: (email: string, password: string) =>
 			request<User>('POST', '/api/auth/login', { email, password }),
 		logout: () => request<void>('POST', '/api/auth/logout'),

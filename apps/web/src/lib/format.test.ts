@@ -22,10 +22,18 @@ describe('formatMoney (parity with Flutter money_format_test.dart)', () => {
 		expect(formatMoney(1234567890)).toBe('$1.23B');
 	});
 
-	it('uses English suffixes for every currency symbol', () => {
-		expect(formatMoney(1234, 'Rp')).toBe('Rp1.23K');
+	it('uses English suffixes with the currency own decimal mark', () => {
+		expect(formatMoney(1234, 'Rp')).toBe('Rp1,23K');
+		expect(formatMoney(743000, 'Rp')).toBe('Rp743K');
 		expect(formatMoney(1234, '€')).toBe('€1.23K');
 		expect(formatMoney(1234567, '£')).toBe('£1.23M');
+	});
+
+	it('never shows cents for currencies without them', () => {
+		expect(formatMoney(0, 'Rp')).toBe('Rp0');
+		expect(formatMoney(950, 'Rp')).toBe('Rp950');
+		expect(formatMoney(30.5, 'Rp')).toBe('Rp31');
+		expect(formatMoney(99.9, '¥')).toBe('¥100');
 	});
 
 	it('handles negative values', () => {

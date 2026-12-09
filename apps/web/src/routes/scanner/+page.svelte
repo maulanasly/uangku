@@ -3,7 +3,7 @@
 	import { api } from '#lib/api.js';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
 	import { currency } from '#lib/currency.svelte.js';
-	import { formatMoney } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
 	import type {
 		Category,
 		ReceiptDraft,
@@ -191,18 +191,18 @@
 		{/if}
 
 		<dl class="summary money">
-			<div><dt>Total</dt><dd>{formatMoney(draft.amount, currency.symbol)}</dd></div>
+			<div><dt>Total</dt><dd>{formatExact(draft.amount, currency.symbol)}</dd></div>
 			{#if result.receipt.subtotal != null}
-				<div><dt>Subtotal</dt><dd>{formatMoney(result.receipt.subtotal, currency.symbol)}</dd></div>
+				<div><dt>Subtotal</dt><dd>{formatExact(result.receipt.subtotal, currency.symbol)}</dd></div>
 			{/if}
 			{#if result.receipt.totalDiscount != null}
 				<div>
 					<dt>Discount</dt>
-					<dd>{formatMoney(result.receipt.totalDiscount, currency.symbol)}</dd>
+					<dd>{formatExact(result.receipt.totalDiscount, currency.symbol)}</dd>
 				</div>
 			{/if}
 			{#if result.receipt.changeDue != null}
-				<div><dt>Change</dt><dd>{formatMoney(result.receipt.changeDue, currency.symbol)}</dd></div>
+				<div><dt>Change</dt><dd>{formatExact(result.receipt.changeDue, currency.symbol)}</dd></div>
 			{/if}
 		</dl>
 

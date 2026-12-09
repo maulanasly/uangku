@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { auth } from '#lib/auth.svelte.js';
+	import { currencyChoices } from '#lib/currency.svelte.js';
 
 	const MIN_PASSWORD = 10;
 
 	let email = $state('');
 	let password = $state('');
 	let confirm = $state('');
+	let currency = $state('Rp');
 	let submitting = $state(false);
 	let error = $state<string | null>(null);
 
@@ -23,7 +25,7 @@
 		}
 		submitting = true;
 		try {
-			await auth.register(email, password);
+			await auth.register(email, password, currency);
 			await goto('/dashboard', { replace: true });
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -59,6 +61,15 @@
 			Confirm password
 			<input type="password" autocomplete="new-password" bind:value={confirm} required />
 		</label>
+		<div class="field">
+			<label for="currency">Currency</label>
+			<select id="currency" bind:value={currency} aria-describedby="currency-hint">
+				{#each currencyChoices as choice (choice.symbol)}
+					<option value={choice.symbol}>{choice.symbol} · {choice.name}</option>
+				{/each}
+			</select>
+			<span id="currency-hint" class="hint muted">You can change it later in Settings.</span>
+		</div>
 		{#if error}
 			<p class="error" role="alert">{error}</p>
 		{/if}

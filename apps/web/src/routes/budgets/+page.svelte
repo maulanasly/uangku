@@ -2,6 +2,7 @@
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
 	import MonthSwitcher from '#lib/components/MonthSwitcher.svelte';
+	import MoneyInput from '#lib/components/MoneyInput.svelte';
 	import { monthKey, monthLabel } from '#lib/dates.js';
 	import type { Budget, Category } from '#lib/types.js';
 
@@ -14,8 +15,8 @@
 	let saving = $state<string | null>(null);
 
 	/**
-	 * Input values keyed by category id. `<input type="number">` coerces `bind:value`
-	 * to a number (and to `null` when cleared), so drafts must be numeric.
+	 * Input values keyed by category id. `MoneyInput` binds a number (or `null` when
+	 * cleared), so drafts are numeric.
 	 */
 	let drafts = $state<Record<string, number | null>>({});
 
@@ -114,12 +115,8 @@
 				<label for={`budget-${category.id}`}>{category.name}</label>
 				<div class="control">
 					<span class="symbol">{currency.symbol}</span>
-					<input
+					<MoneyInput
 						id={`budget-${category.id}`}
-						type="number"
-						inputmode="decimal"
-						min="0"
-						step="any"
 						placeholder="No budget"
 						bind:value={drafts[category.id]}
 					/>
@@ -164,8 +161,9 @@
 		color: var(--muted);
 	}
 
-	input {
-		width: 8rem;
+	/* The input lives inside MoneyInput, so the rule must reach past scoping. */
+	.control :global(input) {
+		width: 9rem;
 	}
 
 	label {

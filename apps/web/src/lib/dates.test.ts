@@ -64,10 +64,10 @@ describe('percentChange', () => {
 });
 
 describe('axisLabel', () => {
-	it('labels daily keys as month/day and monthly keys by month name', () => {
-		expect(axisLabel('2026-12-03', true)).toBe('12/3');
-		expect(axisLabel('2026-03-01', true)).toBe('3/1');
-		expect(axisLabel('2026-03', false)).toMatch(/Mar/);
+	it('labels days and months by name in the reader locale', () => {
+		expect(axisLabel('2026-12-03', true, 'en-US')).toBe('Dec 3');
+		expect(axisLabel('2026-12-03', true, 'id-ID')).toBe('3 Des');
+		expect(axisLabel('2026-03', false, 'en-US')).toBe('Mar');
 	});
 });
 

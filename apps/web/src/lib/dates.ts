@@ -97,11 +97,19 @@ export const presetLabels: Record<RangePreset, string> = {
 	custom: 'Custom'
 };
 
-/** Compact axis label: `12/3` for daily buckets, `Dec` for monthly ones. */
-export function axisLabel(key: string, isDaily: boolean): string {
-	if (isDaily) return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
+/**
+ * Compact axis label in the reader's locale: `Dec 3` or `3 Des` for daily buckets,
+ * `Dec` for monthly ones. Numeric `12/3` was ambiguous outside the US.
+ */
+export function axisLabel(key: string, isDaily: boolean, locale?: string): string {
 	const month = Number(key.slice(5, 7));
-	return new Date(Number(key.slice(0, 4)), month - 1, 1).toLocaleDateString(undefined, {
+	if (isDaily) {
+		return new Date(Number(key.slice(0, 4)), month - 1, Number(key.slice(8, 10))).toLocaleDateString(
+			locale,
+			{ month: 'short', day: 'numeric' }
+		);
+	}
+	return new Date(Number(key.slice(0, 4)), month - 1, 1).toLocaleDateString(locale, {
 		month: 'short'
 	});
 }

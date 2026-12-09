@@ -2,6 +2,7 @@
 	import { auth } from '#lib/auth.svelte.js';
 	import { currency, supportedSymbols } from '#lib/currency.svelte.js';
 	import { formatMoney } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
 	import type { ThemePreference } from '#lib/types.js';
 
 	const themes: { value: ThemePreference; label: string }[] = [
@@ -60,7 +61,10 @@
 				</label>
 			{/each}
 		</div>
-		<p class="muted money">Example: {formatMoney(1234.5, currency.symbol)}</p>
+		<p class="muted money">
+			Example: {formatExact(1234567.5, currency.symbol)} in lists and forms,
+			{formatMoney(1234567.5, currency.symbol)} in summaries.
+		</p>
 	</fieldset>
 
 	<fieldset class="card" disabled={saving}>

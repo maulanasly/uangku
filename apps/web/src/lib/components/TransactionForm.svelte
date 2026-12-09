@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { amountNote, followsItemsInitially } from '#lib/amount.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { formatMoney, fromDateInput, toDateInput } from '#lib/format.js';
+	import { fromDateInput, toDateInput } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
+	import MoneyInput from './MoneyInput.svelte';
 	import type { Snippet } from 'svelte';
 	import type { Category, Transaction, TransactionInput } from '#lib/types.js';
 
@@ -85,13 +87,12 @@
 	);
 	const amount = $derived(following && items.length > 0 ? itemsTotal : manualAmount);
 	const note_ = $derived(
-		amountNote(amount, itemsTotal, items.length, following, (v) => formatMoney(v, currency.symbol))
+		amountNote(amount, itemsTotal, items.length, following, (v) => formatExact(v, currency.symbol))
 	);
 
-	function typeAmount(event: Event) {
-		const value = (event.currentTarget as HTMLInputElement).valueAsNumber;
+	function typeAmount(value: number | null) {
 		following = false;
-		manualAmount = Number.isFinite(value) ? value : null;
+		manualAmount = value;
 	}
 
 	function useItemSum() {
@@ -171,13 +172,9 @@
 		<div class="amount">
 			<label>
 				Amount ({currency.symbol})
-				<input
-					type="number"
-					inputmode="decimal"
-					step="any"
-					min="0"
+				<MoneyInput
 					value={amount}
-					oninput={typeAmount}
+					onvalue={typeAmount}
 					aria-describedby="amount-note"
 					required
 				/>
@@ -218,17 +215,11 @@
 				</label>
 				<label>
 					Unit price
-					<input
-						type="number"
-						step="any"
-						min="0"
-						bind:value={item.unitPrice}
-						oninput={() => updateTotal(item)}
-					/>
+					<MoneyInput bind:value={item.unitPrice} onvalue={() => updateTotal(item)} />
 				</label>
 				<label>
 					Total
-					<input type="number" step="any" min="0" bind:value={item.total} />
+					<MoneyInput bind:value={item.total} />
 				</label>
 				<button
 					type="button"

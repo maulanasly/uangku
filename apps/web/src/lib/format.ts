@@ -1,9 +1,14 @@
+import { currencyFormat } from './money.js';
+
 const SUFFIXES = ['', 'K', 'M', 'B', 'T'];
 
 /**
- * Compact money display matching the Flutter app (`lib/core/utils/money_format.dart`,
- * `NumberFormat.compactCurrency(locale: 'en_US')`): three significant figures with
- * English K/M/B/T suffixes from 1,000 up; values below 1,000 render in full.
+ * Compact money for summaries and charts, following the Flutter app
+ * (`lib/core/utils/money_format.dart`): three significant figures with K/M/B/T from
+ * 1,000 up. Two web differences: currencies without minor units (Rp, ¥) never show
+ * cents below 1,000, and the decimal mark is the currency's own (`Rp1,23M`), so it
+ * cannot be confused with the thousands separator in exact amounts (`Rp1.230.000`).
+ * Ledgers and forms use `formatExact` instead.
  */
 export function formatMoney(amount: number, symbol = '$'): string {
 	const sign = amount < 0 ? '-' : '';
@@ -15,14 +20,15 @@ export function formatMoney(amount: number, symbol = '$'): string {
 		tier += 1;
 	}
 
+	const { decimals, decimal } = currencyFormat(symbol);
 	const rounded = Number(value.toPrecision(3));
 	let text: string;
 	if (tier === 0) {
-		text = rounded < 100 ? rounded.toFixed(2) : String(rounded);
+		text = decimals === 0 ? String(Math.round(value)) : rounded < 100 ? rounded.toFixed(2) : String(rounded);
 	} else {
 		text = String(rounded);
 	}
-	return `${sign}${symbol}${text}${SUFFIXES[tier]}`;
+	return `${sign}${symbol}${text.replace('.', decimal)}${SUFFIXES[tier]}`;
 }
 
 /** Converts an RFC 3339 timestamp into the value format of `<input type="date">`. */

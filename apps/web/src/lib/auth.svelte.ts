@@ -34,9 +34,9 @@ class AuthState {
 		return this.user;
 	}
 
-	async register(email: string, password: string) {
+	async register(email: string, password: string, currency?: string) {
 		this.error = null;
-		this.user = await api.register(email, password);
+		this.user = await api.register(email, password, currency);
 		this.checked = true;
 		return this.user;
 	}

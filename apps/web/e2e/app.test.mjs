@@ -76,6 +76,9 @@ describe('uangku web', () => {
 		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password', { exact: true }).fill(password);
 		await page.getByLabel('Confirm password').fill(password);
+		// Rupiah is preselected; this run starts in dollars and switches later.
+		assert.equal(await page.getByLabel('Currency').inputValue(), 'Rp');
+		await page.getByLabel('Currency').selectOption('$');
 		await page.getByRole('button', { name: 'Create account' }).click();
 		await Promise.race([
 			atUrl(/\/dashboard/),
@@ -151,7 +154,8 @@ describe('uangku web', () => {
 		assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
 
 		await visit('/transactions');
-		assert.match(await page.locator('.summary').textContent(), /Rp50\.50/);
+		// Exact amounts in the ledger; Rupiah has no cents, so 50.50 shows as Rp51.
+		assert.match(await page.locator('.summary').textContent(), /Rp51 in total/);
 	});
 
 	it('renames a category and refuses to delete one in use with a reason', async () => {
@@ -186,7 +190,7 @@ describe('uangku web', () => {
 		assert.match(await page.locator('#amount-note').textContent(), /less than the 2 items/);
 		await page.getByRole('button', { name: 'Save transaction' }).click();
 		await atUrl(/\/transactions$/);
-		assert.match(await row().textContent(), /Rp95\.00/);
+		assert.match(await row().textContent(), /Rp95\b/);
 
 		// Opening and saving again must not replace it with the item sum.
 		await row().locator('a').click();
@@ -194,7 +198,7 @@ describe('uangku web', () => {
 		assert.equal(await page.getByLabel(/^Amount/).inputValue(), '95');
 		await page.getByRole('button', { name: 'Save transaction' }).click();
 		await atUrl(/\/transactions$/);
-		assert.match(await row().textContent(), /Rp95\.00/);
+		assert.match(await row().textContent(), /Rp95\b/);
 	});
 
 	it('reads a receipt photo, reviews the draft, and saves it', async () => {
@@ -205,7 +209,7 @@ describe('uangku web', () => {
 
 		const review = await page.locator('section').nth(1).textContent();
 		assert.match(review, /Read from a test fixture/);
-		assert.match(review, /‑?\s*Rp13K|Rp13K/);
+		assert.match(review, /Rp13\.000/);
 		assert.match(review, /LW S CARB TRFLE/);
 		assert.match(await page.textContent('body'), /Text read from the image/);
 
@@ -213,7 +217,7 @@ describe('uangku web', () => {
 		await atUrl(/\/transactions$/);
 		const row = page.locator('.row', { hasText: 'PT. LANCAR WIGUNA SEJAHTERA' });
 		await row.waitFor();
-		assert.match(await row.textContent(), /Rp13K/);
+		assert.match(await row.textContent(), /Rp13\.000/);
 	});
 
 	it('plans a shopping list, ticks items off, and turns them into one expense', async () => {
@@ -235,20 +239,20 @@ describe('uangku web', () => {
 			await page.locator('.item', { hasText: name }).waitFor();
 		}
 		assert.match(await page.locator('.status').textContent(), /0 of 3 checked/);
-		assert.match(await page.locator('.item', { hasText: 'Milk' }).textContent(), /2 × Rp18K = Rp36K/);
+		assert.match(await page.locator('.item', { hasText: 'Milk' }).textContent(), /2 × Rp18\.000 = Rp36\.000/);
 		assert.match(await page.locator('.item', { hasText: 'Eggs' }).textContent(), /No price yet/);
 
 		// Edit a price inline; the line total follows quantity × price.
 		await page.getByRole('button', { name: 'Edit Bread' }).click();
 		await page.locator('.edit').getByLabel(/^Unit price/).fill('16000');
 		await page.getByRole('button', { name: 'Save item' }).click();
-		await page.locator('.item', { hasText: '1 × Rp16K = Rp16K' }).waitFor();
+		await page.locator('.item', { hasText: '1 × Rp16.000 = Rp16.000' }).waitFor();
 
 		await page.getByRole('button', { name: 'Delete Eggs' }).click();
 		await page.locator('.item', { hasText: 'Eggs' }).waitFor({ state: 'detached' });
 
 		await page.locator('.item', { hasText: 'Milk' }).getByRole('checkbox').check();
-		await page.getByRole('button', { name: /Create expense \(1 · Rp36K\)/ }).waitFor();
+		await page.getByRole('button', { name: /Create expense \(1 · Rp36\.000\)/ }).waitFor();
 		await page.getByRole('button', { name: /Create expense/ }).click();
 		await page.getByRole('heading', { name: 'Check the expense' }).waitFor();
 		await page.getByLabel('Merchant').fill('Superindo');
