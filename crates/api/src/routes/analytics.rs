@@ -48,6 +48,8 @@ pub struct Spending {
     pub to: String,
     pub total: f64,
     pub previous_total: f64,
+    /// Income in the same range. Never part of `total`, which is spending only.
+    pub received: f64,
     pub is_daily: bool,
     pub points: Vec<SpendingPoint>,
     pub categories: Vec<CategorySpending>,
@@ -66,11 +68,16 @@ fn parse(value: &str, field: &str) -> AppResult<DateTime<Utc>> {
         .and_utc())
 }
 
+/// Same text form as stored transaction dates, so range bounds compare correctly.
+pub(crate) fn rfc3339(dt: DateTime<Utc>) -> String {
+    format(dt)
+}
+
 fn format(dt: DateTime<Utc>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn normalize_range(params: &SpendingQuery) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
+pub(crate) fn normalize_range(params: &SpendingQuery) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
     let start = parse(&params.from, "from")?;
     let last_day = parse(&params.to, "to")?;
     if last_day < start {
@@ -87,11 +94,22 @@ async fn expense_total(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> AppResult<f64> {
+    type_total(state, user_id, "expense", from, to).await
+}
+
+async fn type_total(
+    state: &AppState,
+    user_id: &str,
+    kind: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> AppResult<f64> {
     let sum: Option<f64> = sqlx::query_scalar(
         "SELECT SUM(amount) FROM transactions \
-         WHERE user_id = ? AND type = 'expense' AND date >= ? AND date <= ?",
+         WHERE user_id = ? AND type = ? AND date >= ? AND date <= ?",
     )
     .bind(user_id)
+    .bind(kind)
     .bind(format(from))
     .bind(format(to))
     .fetch_one(&state.pool)
@@ -184,6 +202,7 @@ async fn spending(
         to: params.to.trim().to_string(),
         total,
         previous_total: expense_total(&state, &user.id, previous_from, previous_to).await?,
+        received: type_total(&state, &user.id, "income", from, to).await?,
         is_daily,
         points,
         categories,
