@@ -77,10 +77,8 @@ fn responses_without_boxes_keep_the_engine_text() {
 #[test]
 fn lawson_photo_keeps_its_item_and_totals() {
     let data = parse("lawson_qris");
-    assert_eq!(
-        data.merchant.as_deref(),
-        Some("PT. LANCAR WIGUNA SEJAHTERA")
-    );
+    // The operating company names the chain (receipt_enrich, ADR-0008).
+    assert_eq!(data.merchant.as_deref(), Some("Lawson"));
     assert_eq!(data.amount, Some(13_000.0));
     assert_eq!(data.subtotal, Some(15_000.0));
     assert_eq!(data.total_discount, Some(2_000.0));
@@ -96,6 +94,8 @@ fn card_slip_total_comes_from_the_total_row() {
     // was read from an unrelated number.
     let data = parse("bca_terminal");
     assert_eq!(data.amount, Some(79_800.0));
+    // The terminal number is not an item; the slip lists none, which is reported.
+    assert!(data.items.is_empty(), "{:?}", data.items);
     assert!(data.reconciliation_warning.is_some());
 }
 
@@ -103,11 +103,8 @@ fn card_slip_total_comes_from_the_total_row() {
 fn dutch_slip_pairs_the_dish_with_its_price() {
     let data = parse("warung_iengie");
     assert_eq!(data.amount, Some(4.5));
-    assert!(
-        data.items
-            .iter()
-            .any(|i| i.name == "Br. Zoutvlees" && i.total == 4.5),
-        "{:?}",
-        data.items
-    );
+    // The street address and table number are gone; the dish alone matches the total.
+    let names: Vec<&str> = data.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["Br. Zoutvlees"]);
+    assert!(data.reconciliation_warning.is_none());
 }

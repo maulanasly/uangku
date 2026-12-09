@@ -181,7 +181,7 @@ describe('uangku web', () => {
 
 		await page.getByRole('button', { name: 'Save transaction' }).click();
 		await atUrl(/\/transactions$/);
-		const row = page.locator('.row', { hasText: 'PT. LANCAR WIGUNA SEJAHTERA' });
+		const row = page.locator('.row', { hasText: 'Lawson' });
 		await row.waitFor();
 		assert.match(await row.textContent(), /Rp13K/);
 	});

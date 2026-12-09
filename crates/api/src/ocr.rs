@@ -341,6 +341,7 @@ impl OcrService {
             .map_err(AppError::BadGateway)?;
         match parse_llm_json(&content) {
             Some(mut data) => {
+                crate::receipt_enrich::enrich(&mut data, &content);
                 data.raw_text = Some(content);
                 Ok(data)
             }
@@ -468,9 +469,12 @@ pub fn text_from_boxes(lines: &[Value]) -> Option<String> {
     )
 }
 
+/// The ported parser, then the web-only clean-up (ADR-0008).
 fn text_to_receipt(text: &str) -> ReceiptData {
     let lines: Vec<String> = text.lines().map(str::to_string).collect();
-    parse_lines(&lines)
+    let mut data = parse_lines(&lines);
+    crate::receipt_enrich::enrich(&mut data, text);
+    data
 }
 
 /// Checks the first bytes rather than trusting the client's content type.

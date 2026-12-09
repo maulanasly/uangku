@@ -5,6 +5,7 @@ pub mod db;
 pub mod error;
 pub mod ocr;
 pub mod rate_limit;
+pub mod receipt_enrich;
 pub mod receipt_parser;
 pub mod routes;
 pub mod scans;

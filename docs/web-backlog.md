@@ -67,6 +67,7 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | WEB-052 | P1 | Review receipt | Merchant, date, category, amount, and items are editable | Done |
 | WEB-053 | P1 | OCR failure handling | Provider errors are safe, visible, and retryable | Done (502/503/429 with copy; retry button) |
 | WEB-054 | P2 | Receipt retention | Retained receipt images can be deleted | Open (v1 stores no image) |
+| WEB-055 | P2 | Port the receipt clean-up to Flutter | `lib/` applies the same chain names and non-item filtering as `crates/api/src/receipt_enrich.rs`, with the same unit cases; the `AGENTS.md` exception is removed | Open (deferred by the owner, ADR-0008) |
 
 ## Operations and security
 
