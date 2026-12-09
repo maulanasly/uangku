@@ -300,6 +300,31 @@ describe('uangku web', () => {
 		await page.locator('.row', { hasText: 'Superindo' }).waitFor();
 	});
 
+	it('shows what was bought most, what it cost, and money in and out', async () => {
+		await visit('/analytics');
+		const top = page.locator('section', {
+			has: page.getByRole('heading', { name: 'What do I buy most?' })
+		});
+		await top.waitFor();
+		// The shopping list checkout bought 2 x Rp18.000 of milk earlier in this run.
+		assert.match(await top.textContent(), /Milk/);
+		await top.getByRole('link', { name: 'Milk', exact: true }).click();
+		await atUrl(/\/prices\/item\?name=Milk$/);
+		await page.getByRole('heading', { name: 'Milk', exact: true }).waitFor();
+		assert.match(await page.locator('.focus').textContent(), /Rp18\.000/);
+		assert.match(await page.locator('main').textContent(), /Bought only at Superindo/);
+
+		await visit('/prices');
+		await page.getByLabel('Search items').fill('MILK');
+		await page.locator('.row', { hasText: 'Milk 1L' }).waitFor();
+		assert.equal(await page.locator('.row').count(), 2, 'Milk and Milk 1L');
+
+		// Salary was recorded this month, so the dashboard shows money in and out.
+		await visit('/dashboard');
+		const flow = page.locator('section', { has: page.getByRole('heading', { name: 'Money in and out' }) });
+		assert.match(await flow.textContent(), /Received\s*Rp5K/);
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();
@@ -312,7 +337,8 @@ describe('uangku web', () => {
 			'/categories',
 			'/settings',
 			'/scanner',
-			'/lists'
+			'/lists',
+			'/prices'
 		]) {
 			await visit(path);
 			await page.waitForLoadState('networkidle');
@@ -323,7 +349,7 @@ describe('uangku web', () => {
 			assert.equal(await page.locator('h1').count(), 1, `${path} has one h1`);
 			titles.add(await page.title());
 		}
-		assert.equal(titles.size, 9, 'every page has its own title');
+		assert.equal(titles.size, 10, 'every page has its own title');
 		await page.setViewportSize({ width: 1000, height: 800 });
 	});
 

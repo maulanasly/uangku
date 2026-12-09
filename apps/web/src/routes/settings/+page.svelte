@@ -87,7 +87,7 @@
 </div>
 
 <section class="card plan" aria-labelledby="plan-title">
-	<h2 id="plan-title">Budgets and categories</h2>
+	<h2 id="plan-title">Budgets, categories, and prices</h2>
 	<ul>
 		<li>
 			<a href="/budgets">Budgets</a>
@@ -96,6 +96,10 @@
 		<li>
 			<a href="/categories">Categories</a>
 			<span class="muted">Add, rename, or delete the categories transactions use.</span>
+		</li>
+		<li>
+			<a href="/prices">Item prices</a>
+			<span class="muted">What each item has cost over time, and where it costs least.</span>
 		</li>
 	</ul>
 </section>

@@ -55,8 +55,8 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | WEB-040 | P1 | Shopping lists | Create, edit, check, delete, and complete lists | Done (`/lists`; items can also be read from a photo) |
 | WEB-041 | P1 | Convert checked items | Checked items become one atomic transaction | Done (`POST /api/shopping-lists/{id}/checkout`) |
 | WEB-042 | P1 | Analytics ranges | All-time, rolling, yearly, and custom ranges | Done |
-| WEB-043 | P1 | Analytics breakdowns | Trend and category views; top items per category | Partial (no top-items view) |
-| WEB-044 | P2 | Price history | Item history and detail views | Open |
+| WEB-043 | P1 | Analytics breakdowns | Trend and category views; top items per category | Done ("What do I buy most?" on Analytics) |
+| WEB-044 | P2 | Price history | Item history and detail views | Done (`/prices`, with a per-merchant comparison) |
 
 ## Receipt workflow
 

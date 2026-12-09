@@ -1,0 +1,144 @@
+<script lang="ts">
+	import { api } from '#lib/api.js';
+	import { currency } from '#lib/currency.svelte.js';
+	import { formatDate } from '#lib/format.js';
+	import { formatExact } from '#lib/money.js';
+	import { priceHref } from '#lib/prices.js';
+	import type { PriceSummary } from '#lib/types.js';
+
+	let search = $state('');
+	let items = $state<PriceSummary[]>([]);
+	let loading = $state(true);
+	let error = $state<string | null>(null);
+	let requestId = 0;
+
+	async function load() {
+		const id = ++requestId;
+		loading = true;
+		error = null;
+		try {
+			const result = await api.listPrices(search.trim());
+			if (id === requestId) items = result;
+		} catch (e) {
+			if (id === requestId) error = e instanceof Error ? e.message : String(e);
+		} finally {
+			if (id === requestId) loading = false;
+		}
+	}
+
+	$effect(() => {
+		void search;
+		const timer = setTimeout(load, 200);
+		return () => clearTimeout(timer);
+	});
+</script>
+
+<svelte:head><title>Item prices · Uangku</title></svelte:head>
+
+<div class="page-header">
+	<h1>Item prices</h1>
+	<a href="/analytics">Back to analytics</a>
+</div>
+
+<p class="muted intro">
+	Every item on a saved transaction, most recently bought first. Open one to see its price over
+	time and where it costs least.
+</p>
+
+<label class="search card">
+	Search items
+	<input type="search" placeholder="e.g. Le Minerale" bind:value={search} />
+</label>
+
+{#if error}
+	<p class="error" role="alert">Could not load item prices: {error} <button onclick={load}>Try again</button></p>
+{/if}
+
+{#if loading && items.length === 0}
+	<p class="muted">Loading item prices…</p>
+{:else if items.length === 0 && !error}
+	<p class="muted">
+		{#if search.trim()}
+			No items match "{search.trim()}". Check the spelling or search for part of the name.
+		{:else}
+			No items yet. Items come from transactions with line items: scan a receipt or add items when
+			you enter a transaction.
+		{/if}
+	</p>
+{:else}
+	<ul class="list">
+		{#each items as item (item.name)}
+			<li>
+				<a class="card row" href={priceHref(item.name)}>
+					<span class="main">
+						<span class="name">{item.name}</span>
+						<span class="muted meta">
+							Bought {item.purchaseCount}
+							{item.purchaseCount === 1 ? 'time' : 'times'} · last at {item.lastMerchant ||
+								'no merchant'}, {formatDate(item.lastDate)}
+						</span>
+					</span>
+					<strong class="money">{formatExact(item.latestUnitPrice, currency.symbol)}</strong>
+				</a>
+			</li>
+		{/each}
+	</ul>
+{/if}
+
+<style>
+	.intro {
+		margin: -0.5rem 0 1rem;
+	}
+
+	.search {
+		display: grid;
+		gap: 0.25rem;
+		font-size: 0.875rem;
+		color: var(--muted);
+		margin-bottom: 1rem;
+	}
+
+	.list {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: grid;
+		gap: 0.5rem;
+	}
+
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		text-decoration: none;
+		color: inherit;
+	}
+
+	.row:hover {
+		background: var(--surface-alt);
+	}
+
+	.row:hover .name {
+		text-decoration: underline;
+	}
+
+	.main {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.name {
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.meta {
+		font-size: 0.875rem;
+	}
+
+	strong {
+		white-space: nowrap;
+	}
+</style>

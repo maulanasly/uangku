@@ -10,7 +10,8 @@
 		type RangePreset
 	} from '#lib/dates.js';
 	import { formatMoney } from '#lib/format.js';
-	import type { Spending } from '#lib/types.js';
+	import { priceHref } from '#lib/prices.js';
+	import type { CategoryTopItems, Spending } from '#lib/types.js';
 
 	const now = new Date();
 	const presets: { value: RangePreset; label: string }[] = [
@@ -27,6 +28,7 @@
 	let customTo = $state(isoDay(now));
 	let range = $state<DateRange | null>(presetRange('30d', now));
 	let data = $state<Spending | null>(null);
+	let topItems = $state<CategoryTopItems[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 
@@ -67,8 +69,14 @@
 			}
 			if (!target) return;
 			range = target;
-			const result = await api.spending(target.from, target.to);
-			if (id === requestId) data = result;
+			const [result, items] = await Promise.all([
+				api.spending(target.from, target.to),
+				api.topItems(target.from, target.to)
+			]);
+			if (id === requestId) {
+				data = result;
+				topItems = items;
+			}
 		} catch (e) {
 			if (id === requestId) error = message(e);
 		} finally {
@@ -88,6 +96,7 @@
 
 <div class="page-header">
 	<h1>Analytics</h1>
+	<a href="/prices">Item prices</a>
 </div>
 
 <div class="chips" role="group" aria-label="Date range">
@@ -166,20 +175,23 @@
 					{/each}
 				</div>
 			</div>
-			<table class="visually-hidden">
-				<caption>Spending by {data.isDaily ? 'day' : 'month'}</caption>
-				<thead>
-					<tr><th scope="col">Period</th><th scope="col">Amount</th></tr>
-				</thead>
-				<tbody>
-					{#each data.points as point (point.key)}
-						<tr>
-							<th scope="row">{point.key}</th>
-							<td>{formatMoney(point.amount, currency.symbol)}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+			<!-- Tables ignore overflow: hidden, so the hiding wrapper is a div. -->
+			<div class="visually-hidden">
+				<table>
+					<caption>Spending by {data.isDaily ? 'day' : 'month'}</caption>
+					<thead>
+						<tr><th scope="col">Period</th><th scope="col">Amount</th></tr>
+					</thead>
+					<tbody>
+						{#each data.points as point (point.key)}
+							<tr>
+								<th scope="row">{point.key}</th>
+								<td>{formatMoney(point.amount, currency.symbol)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</section>
 
 		<section class="card" aria-labelledby="by-category">
@@ -201,10 +213,93 @@
 				{/each}
 			</ul>
 		</section>
+
+		<section class="card top-card" aria-labelledby="top-items">
+			<h2 id="top-items">What do I buy most?</h2>
+			{#if topItems.length === 0}
+				<p class="muted">
+					No item details in this range. Scanned receipts and transactions with items fill this in.
+				</p>
+			{:else}
+				<p class="muted hint">Top items by money spent in each category, from itemised transactions.</p>
+				<div class="top-items">
+					{#each topItems as group (group.category)}
+						<div class="group">
+							<h3 class="money">
+								<span>{group.name}</span>
+								<span class="muted">{formatMoney(group.itemsTotal, currency.symbol)}</span>
+							</h3>
+							<ol>
+								{#each group.items as item (item.name)}
+									<li>
+										<a href={priceHref(item.name)}>{item.name}</a>
+										<span class="muted money">
+											{item.purchaseCount}× · {formatMoney(item.total, currency.symbol)}
+										</span>
+									</li>
+								{/each}
+							</ol>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</section>
 	{/if}
 {/if}
 
 <style>
+	.hint {
+		margin: 0 0 0.75rem;
+		font-size: 0.875rem;
+	}
+
+	.top-items {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+		gap: 1.25rem;
+	}
+
+	.group h3 {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-size: 0.95rem;
+		margin: 0 0 0.35rem;
+	}
+
+	.group h3 .muted {
+		font-weight: 400;
+	}
+
+	.top-card {
+		margin-top: 1rem;
+	}
+
+	/* Rank order is the list order; flex rows drop the markers, so no indent either. */
+	.group ol {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 0.3rem;
+	}
+
+	.group li {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.group li a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.group li .muted {
+		white-space: nowrap;
+		font-size: 0.875rem;
+	}
+
 	.chips {
 		display: flex;
 		gap: 0.4rem;
