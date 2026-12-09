@@ -17,6 +17,8 @@ on a small VPS.
 - [ADR-0004: Embed the SPA in the API binary](adr/0004-embed-spa-in-api-binary.md)
 - [ADR-0005: Version monthly budgets by effective month](adr/0005-versioned-monthly-budgets.md)
 - [ADR-0006: Local OCR first, vision model as fallback](adr/0006-local-ocr-with-llm-fallback.md)
+- [ADR-0007: Capture receipt scans as training data](adr/0007-capture-receipt-scans-for-training.md)
+- [ADR-0008: Web-only receipt clean-up, Dart port deferred](adr/0008-web-only-receipt-cleanup.md)
 
 ## Research
 

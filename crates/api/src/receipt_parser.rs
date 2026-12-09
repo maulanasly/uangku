@@ -326,30 +326,7 @@ pub fn parse_lines(lines: &[String]) -> ReceiptData {
         totals.total_index.unwrap_or(clean.len()),
     );
 
-    let item_sum: f64 = items
-        .iter()
-        .filter(|i| i.status != Some(ItemStatus::Cancelled) || i.total < 0.0)
-        .map(|i| i.total)
-        .sum();
-
-    let mut warning = None;
-    let matches_subtotal = totals.subtotal.is_some_and(|s| approx(item_sum, s));
-    let matches_amount = totals.amount.is_some_and(|a| approx(item_sum, a));
-    if !matches_subtotal && !matches_amount {
-        if let Some(subtotal) = totals.subtotal {
-            warning = Some(format!(
-                "Scanned items sum to {} but the subtotal shows {}. Review the items before saving.",
-                fmt_money(item_sum),
-                fmt_money(subtotal)
-            ));
-        } else if let Some(amount) = totals.amount {
-            warning = Some(format!(
-                "Scanned items sum to {} but the total shows {}. Review the items before saving.",
-                fmt_money(item_sum),
-                fmt_money(amount)
-            ));
-        }
-    }
+    let warning = reconciliation_warning(&items, totals.subtotal, totals.amount);
 
     ReceiptData {
         merchant: header.merchant,
@@ -365,6 +342,41 @@ pub fn parse_lines(lines: &[String]) -> ReceiptData {
         reconciliation_warning: warning,
         raw_text: None,
     }
+}
+
+/// Warns when the items do not add up to the subtotal or the total. Public so the
+/// web-only clean-up (`receipt_enrich`) can recompute it after dropping lines.
+pub fn reconciliation_warning(
+    items: &[ReceiptItem],
+    subtotal: Option<f64>,
+    amount: Option<f64>,
+) -> Option<String> {
+    let item_sum: f64 = items
+        .iter()
+        .filter(|i| i.status != Some(ItemStatus::Cancelled) || i.total < 0.0)
+        .map(|i| i.total)
+        .sum();
+
+    let mut warning = None;
+    let matches_subtotal = subtotal.is_some_and(|s| approx(item_sum, s));
+    let matches_amount = amount.is_some_and(|a| approx(item_sum, a));
+    if !matches_subtotal && !matches_amount {
+        if let Some(subtotal) = subtotal {
+            warning = Some(format!(
+                "Scanned items sum to {} but the subtotal shows {}. Review the items before saving.",
+                fmt_money(item_sum),
+                fmt_money(subtotal)
+            ));
+        } else if let Some(amount) = amount {
+            warning = Some(format!(
+                "Scanned items sum to {} but the total shows {}. Review the items before saving.",
+                fmt_money(item_sum),
+                fmt_money(amount)
+            ));
+        }
+    }
+
+    warning
 }
 
 fn clean_lines(lines: &[String]) -> Vec<String> {
