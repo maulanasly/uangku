@@ -167,6 +167,36 @@ describe('uangku web', () => {
 		await page.locator('.row', { hasText: 'Income' }).waitFor();
 	});
 
+	it('keeps a total that differs from its items when the transaction is edited', async () => {
+		await addTransaction({
+			merchant: 'Hypermart',
+			category: 'cat_food',
+			items: [
+				{ name: 'Rice 5kg', total: 70 },
+				{ name: 'Cooking oil', total: 30 }
+			]
+		});
+		const row = () => page.locator('.row', { hasText: 'Hypermart' });
+		assert.match(await row().textContent(), /Rp100/);
+
+		// A discount: the paid total is less than the items.
+		await row().locator('a').click();
+		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
+		await page.getByLabel(/^Amount/).fill('95');
+		assert.match(await page.locator('#amount-note').textContent(), /less than the 2 items/);
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		assert.match(await row().textContent(), /Rp95\.00/);
+
+		// Opening and saving again must not replace it with the item sum.
+		await row().locator('a').click();
+		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
+		assert.equal(await page.getByLabel(/^Amount/).inputValue(), '95');
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		assert.match(await row().textContent(), /Rp95\.00/);
+	});
+
 	it('reads a receipt photo, reviews the draft, and saves it', async () => {
 		await visit('/scanner');
 		await page.setInputFiles('input[type=file]', receiptPhoto);
