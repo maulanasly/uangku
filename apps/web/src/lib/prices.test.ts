@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chartGeometry, priceHref } from './prices';
+import { chartGeometry, describeChange, priceHref } from './prices';
 import type { PricePoint } from './types';
 
 function point(date: string, price: number): PricePoint {
@@ -47,6 +47,34 @@ describe('price chart geometry', () => {
 		expect(g.dots[0].x).toBe(150);
 		expect(g.dots[0].y).toBe(50);
 		expect(chartGeometry([], 0, 300, 100)).toBeNull();
+	});
+
+	it('draws one line per shop, without promotions', () => {
+		const at = (day: string, price: number, shop: string, promo = false) => ({
+			...point(`2026-11-${day}T05:00:00Z`, price),
+			shop,
+			promo
+		});
+		const g = chartGeometry(
+			[
+				at('01', 3700, 'Alfamart'),
+				at('02', 3300, 'Indomaret'),
+				at('05', 2000, 'Indomaret', true),
+				at('09', 3500, 'Indomaret')
+			],
+			3500,
+			300,
+			100
+		)!;
+		expect(g.lines.map((l) => l.shop)).toEqual(['Indomaret', 'Alfamart']);
+		expect(g.lines[0].points.split(' ')).toHaveLength(2);
+		expect(g.dots).toHaveLength(4);
+	});
+
+	it('describes price changes', () => {
+		expect(describeChange(0.084)).toBe('+8%');
+		expect(describeChange(-0.031)).toBe('−3%');
+		expect(describeChange(0.001)).toBe('Steady');
 	});
 
 	it('links item names safely', () => {

@@ -79,13 +79,16 @@ pub fn chain_of(text: &str) -> Option<&'static str> {
         .map(|chain| chain.name)
 }
 
+/// How a purchase with no shop is listed.
+pub const NO_MERCHANT: &str = "No merchant";
+
 /// The shop to compare prices by: the chain when the merchant names one (also when
 /// misspelled by a letter, `BARAT-JAKARTA UTARA Indimaret` -> Indomaret), otherwise
 /// the merchant as saved. Read-time only: saved transactions are not rewritten.
 pub fn shop_name(merchant: &str) -> String {
     let merchant = merchant.trim();
     if merchant.is_empty() {
-        return "No merchant".to_string();
+        return NO_MERCHANT.to_string();
     }
     if let Some(chain) = chain_of(merchant) {
         return chain.to_string();

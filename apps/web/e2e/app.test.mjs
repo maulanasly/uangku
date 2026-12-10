@@ -356,6 +356,44 @@ describe('uangku web', () => {
 		assert.equal(await page.getByText('Same product?').count(), 0);
 	});
 
+	it('says whether usual items got dearer, and where', async () => {
+		const day = (monthsAgo) => {
+			const d = new Date();
+			d.setDate(1);
+			d.setMonth(d.getMonth() - monthsAgo);
+			return d.toISOString();
+		};
+		const buy = async (monthsAgo, merchant, prices) => {
+			const response = await page.request.post(`${BASE}/api/transactions`, {
+				data: {
+					date: day(monthsAgo),
+					amount: Object.values(prices).reduce((a, b) => a + b, 0),
+					category: 'cat_food',
+					merchant,
+					items: Object.entries(prices).map(([name, total]) => ({ name, unitPrice: total, total }))
+				}
+			});
+			assert.equal(response.status(), 201);
+		};
+		await buy(4, 'Indomaret', { 'LE MINERALE 600ML': 3000, 'SOVIA M/GORENG 2L': 20000, 'ABC ORANGE 525ML': 10000 });
+		await buy(1, 'Indomaret', { 'LE MINERALE 600ML': 3300, 'SOVIA M/GORENG 2L': 22000, 'ABC ORANGE 525ML': 11000 });
+		await buy(1, 'Alfamart', { 'LE MINERALE 600ML': 9000 });
+
+		await visit('/analytics');
+		const trends = page.locator('section', {
+			has: page.getByRole('heading', { name: 'Are my usual items getting dearer?' })
+		});
+		await trends.getByText('10% dearer.').waitFor();
+		assert.match(await trends.textContent(), /Indomaret · Rp3\.000 to Rp3\.300/);
+		await trends.getByRole('button', { name: '6 months' }).click();
+		await trends.getByText('Nothing to compare yet.').waitFor();
+
+		await visit('/prices/item?name=Le%20Minerale%20600%20ml');
+		await page.getByText(/Indomaret: \+10% over the last 3 months/).waitFor();
+		await page.getByRole('button', { name: 'Alfamart' }).click();
+		await page.getByText(/Alfamart: not bought often enough/).waitFor();
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();

@@ -25,6 +25,7 @@ use crate::{
     receipt_enrich::shop_name,
     routes::{
         analytics::{SpendingQuery, normalize_range, rfc3339},
+        price_trends::{self, Change, Sample, Windows},
         products::Matches,
     },
 };
@@ -40,21 +41,21 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(FromRow)]
-struct LineRow {
-    transaction_id: String,
-    date: String,
-    merchant: String,
-    category: String,
-    category_name: String,
-    name: String,
-    quantity: f64,
-    unit_price: Option<f64>,
-    weight: Option<f64>,
-    total: f64,
+pub(super) struct LineRow {
+    pub(super) transaction_id: String,
+    pub(super) date: String,
+    pub(super) merchant: String,
+    pub(super) category: String,
+    pub(super) category_name: String,
+    pub(super) name: String,
+    pub(super) quantity: f64,
+    pub(super) unit_price: Option<f64>,
+    pub(super) weight: Option<f64>,
+    pub(super) total: f64,
 }
 
 /// Spending line items, newest first, optionally limited to a date range.
-async fn lines(
+pub(super) async fn lines(
     state: &AppState,
     user_id: &str,
     range: Option<(String, String)>,
@@ -244,9 +245,13 @@ pub struct PriceHistory {
     pub max: f64,
     /// Cheapest latest price first: where it is cheapest to buy now.
     pub merchants: Vec<MerchantPrice>,
+    /// Change per shop over the last 3 months, and over the last 6, each against the
+    /// same length of time before.
+    pub three_months: Vec<Change>,
+    pub six_months: Vec<Change>,
 }
 
-fn effective_unit_price(row: &LineRow) -> f64 {
+pub(super) fn effective_unit_price(row: &LineRow) -> f64 {
     match row.unit_price {
         Some(price) => price,
         None if row.quantity > 0.0 => row.total / row.quantity,
@@ -255,7 +260,7 @@ fn effective_unit_price(row: &LineRow) -> f64 {
 }
 
 /// Lines that are real purchases: voided lines carry zero or negative totals.
-fn priced(rows: Vec<LineRow>) -> impl Iterator<Item = LineRow> {
+pub(super) fn priced(rows: Vec<LineRow>) -> impl Iterator<Item = LineRow> {
     rows.into_iter().filter(|r| r.total > 0.0)
 }
 
@@ -425,6 +430,23 @@ fn build_history(mut rows: Vec<LineRow>, matches: &Matches) -> Option<PriceHisto
             .then_with(|| a.merchant.cmp(&b.merchant))
     });
 
+    let samples: Vec<Sample> = points
+        .iter()
+        .filter(|p| !p.promo)
+        .map(|p| Sample {
+            key: identity.key.clone(),
+            name: identity.display.clone(),
+            shop: p.shop.clone(),
+            date: p.date.clone(),
+            price: p.effective_unit_price,
+            spend: p.total,
+        })
+        .collect();
+    let changes = |months| {
+        let windows = Windows::ending(price_trends::today(), months).ok()?;
+        Some(price_trends::compare(&samples, &windows))
+    };
+
     let per = identity.per_hundred(latest);
     Some(PriceHistory {
         name: identity.display.clone(),
@@ -437,6 +459,8 @@ fn build_history(mut rows: Vec<LineRow>, matches: &Matches) -> Option<PriceHisto
         average,
         min: prices.iter().copied().fold(f64::INFINITY, f64::min),
         max: prices.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        three_months: changes(3)?,
+        six_months: changes(6)?,
         points,
         merchants,
     })

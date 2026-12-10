@@ -247,10 +247,34 @@ export interface PriceHistory {
 	max: number;
 	/** Cheapest latest price first. */
 	merchants: MerchantPrice[];
+	/** Per shop, the last 3 (or 6) months against the same length before. */
+	threeMonths: PriceChange[];
+	sixMonths: PriceChange[];
 }
 
 /** Two product names that look like one: `name` would be folded into `into`. */
 export interface ProductSuggestion {
 	name: string;
 	into: string;
+}
+
+/** One product at one shop: median price now against the period before. */
+export interface PriceChange {
+	name: string;
+	shop: string;
+	before: number;
+	now: number;
+	/** `0.08` for 8% dearer. */
+	change: number;
+}
+
+export interface PriceTrends {
+	months: number;
+	/** Null until at least three products can be compared. */
+	basket: { change: number; products: number; coverage: number } | null;
+	compared: number;
+	up: PriceChange[];
+	down: PriceChange[];
+	/** Changed too much to be believed; left out of the basket. */
+	outliers: PriceChange[];
 }

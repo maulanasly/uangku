@@ -5,9 +5,16 @@ export function priceHref(name: string): string {
 	return `/prices/item?name=${encodeURIComponent(name)}`;
 }
 
+/** `+8%`, `−3%`, or `Steady` for a change under half a percent. */
+export function describeChange(change: number): string {
+	const percent = Math.round(Math.abs(change) * 100);
+	if (percent === 0) return 'Steady';
+	return `${change > 0 ? '+' : '−'}${percent}%`;
+}
+
 export interface ChartGeometry {
-	/** SVG polyline `points`, one per purchase, in a `width` x `height` box. */
-	line: string;
+	/** SVG polyline `points` per shop, most bought first, through regular prices only. */
+	lines: { shop: string; points: string }[];
 	dots: { x: number; y: number; price: number; date: string; merchant: string; promo: boolean }[];
 	/** y of the average line. */
 	averageY: number;
@@ -48,8 +55,21 @@ export function chartGeometry(
 		merchant: p.shop,
 		promo: p.promo
 	}));
+	// A shop gets its own line: one line through several would draw moving between
+	// shops as a price change.
+	const byShop = new Map<string, typeof dots>();
+	for (const dot of dots) byShop.set(dot.merchant, [...(byShop.get(dot.merchant) ?? []), dot]);
+	const lines = [...byShop]
+		.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+		.map(([shop, own]) => ({
+			shop,
+			points: own
+				.filter((d) => !d.promo)
+				.map((d) => `${d.x},${d.y}`)
+				.join(' ')
+		}));
 	return {
-		line: dots.map((d) => `${d.x},${d.y}`).join(' '),
+		lines,
 		dots,
 		averageY: round(y(average)),
 		top,

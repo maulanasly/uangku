@@ -1,6 +1,6 @@
 # ADR-0009: Item Identity for Price Trends (Web Only)
 
-- **Status:** Accepted (Phases 1 and 2)
+- **Status:** Accepted (Phases 1 to 3)
 - **Date:** 2026-12-10
 
 ## Context
@@ -49,7 +49,18 @@ Phase 2, per-account answers (`crates/api/src/routes/products.rs`, migration 000
 - Different known sizes cannot be joined: their prices are not one trend.
 - Not done: matching by the till's item code, which the parser reads but nothing saves.
 
-Phase 3: monthly median price per product and chain, and a personal basket index.
+Phase 3, trends (`crates/api/src/routes/price_trends.rs`):
+
+- The last 3 (or 6) months are compared with the same length before, using the median
+  regular price in each. The plan said monthly medians; with a few purchases a month
+  those are mostly single prices, so whole windows are steadier.
+- A product is compared only with itself at the same shop. Purchases with no shop are
+  left out. Buying elsewhere must not read as inflation.
+- The basket figure prices what was bought recently at the earlier prices, so it weighs
+  products by spending. It needs three products and states how much it covers.
+- A change beyond threefold is listed as a likely misread receipt, outside the basket.
+- The item chart draws one line per shop, through regular prices only.
+
 Phase 4: local-model name suggestions, confirmed by the owner.
 
 ## Consequences

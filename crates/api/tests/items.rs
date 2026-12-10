@@ -294,3 +294,75 @@ async fn the_latest_price_listed_is_the_regular_one() {
         "the last visit is still the last visit"
     );
 }
+
+#[tokio::test]
+async fn trends_compare_the_same_shop_and_leave_out_promotions_and_other_accounts() {
+    let client = test_app().await;
+    let goods = [
+        ("LE MINERALE 600ML", 3300.0, 3500.0),
+        ("POP MIE AYAM 75G", 5000.0, 5500.0),
+        ("KNZLER SNGLES KJU 65", 9000.0, 8700.0),
+    ];
+    for (date, recent) in [("2026-07-15", false), ("2026-12-01", true)] {
+        for (name, before, now) in goods {
+            let price = if recent { now } else { before };
+            buy(
+                &client,
+                date,
+                "Indomaret",
+                "cat_food",
+                json!([{ "name": name, "quantity": 1, "unitPrice": price, "total": price }]),
+            )
+            .await;
+        }
+    }
+    // Neither a promotion nor another shop moves the comparison.
+    buy(
+        &client,
+        "2026-12-02",
+        "Indomaret",
+        "cat_food",
+        json!([{ "name": "LE MINERALE 600ML PROMO", "quantity": 1, "unitPrice": 1000, "total": 1000 }]),
+    )
+    .await;
+    buy(
+        &client,
+        "2026-12-03",
+        "Alfamart",
+        "cat_food",
+        json!([{ "name": "LE MINERALE 600ML", "quantity": 1, "unitPrice": 9000, "total": 9000 }]),
+    )
+    .await;
+
+    let uri = "/api/prices/trends?months=3&to=2026-12-10";
+    let (status, trends) = call(&client, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{trends:?}");
+    assert_eq!(trends["compared"], 3);
+    assert_eq!(trends["up"][0]["name"], "Pop Mie Ayam 75 g");
+    assert!((trends["up"][0]["change"].as_f64().unwrap() - 0.1).abs() < 1e-9);
+    assert_eq!(trends["up"][1]["name"], "Le Minerale 600 ml");
+    assert_eq!(trends["up"][1]["now"], 3500.0);
+    assert_eq!(trends["down"][0]["name"], "Kanzler Singles Keju 65 g");
+    let change = trends["basket"]["change"].as_f64().unwrap();
+    assert!(
+        (change - (17_700.0 / 17_300.0 - 1.0)).abs() < 1e-9,
+        "{change}"
+    );
+
+    // With nothing bought in the recent window there is nothing to compare.
+    let (_, later) = call(
+        &client,
+        Method::GET,
+        "/api/prices/trends?months=3&to=2027-04-30",
+        None,
+    )
+    .await;
+    assert_eq!(later["compared"], 0);
+    assert!(later["basket"].is_null());
+
+    let (status, _) = call(&client, Method::GET, "/api/prices/trends?months=4", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let other = sibling(&client, "other@example.com").await;
+    let (_, trends) = call(&other, Method::GET, uri, None).await;
+    assert_eq!(trends["compared"], 0);
+}
