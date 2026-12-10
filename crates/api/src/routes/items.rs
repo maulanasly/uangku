@@ -5,7 +5,7 @@
 //! (`item_names::identify`: brand, words, and size, so `KNZLER SNGLES KJU 65` and
 //! `Kanzler Singles Keju 65 g` are one product), prices are also compared per 100 ml
 //! or 100 g, promotion lines are flagged, and shops compare by chain. Only spending
-//! (never income) counts.
+//! (never income) counts. The account's confirmed matches (`products`) apply on top.
 
 use std::collections::HashMap;
 
@@ -15,15 +15,18 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, SqlitePool};
 
 use crate::{
     AppState,
     auth::AuthUser,
     error::{AppError, AppResult},
-    item_names::{ItemIdentity, identify},
+    item_names::identify,
     receipt_enrich::shop_name,
-    routes::analytics::{SpendingQuery, normalize_range, rfc3339},
+    routes::{
+        analytics::{SpendingQuery, normalize_range, rfc3339},
+        products::Matches,
+    },
 };
 
 /// Items shown per category, as in the Flutter app.
@@ -34,11 +37,6 @@ pub fn router() -> Router<AppState> {
         .route("/analytics/top-items", get(top_items))
         .route("/prices", get(price_list))
         .route("/prices/history", get(price_history))
-}
-
-/// The grouping key: the product identity of a printed name.
-pub fn item_key(name: &str) -> String {
-    identify(name).key
 }
 
 #[derive(FromRow)]
@@ -79,6 +77,18 @@ async fn lines(
     .await?)
 }
 
+/// The printed name of every purchase, one entry per line bought.
+pub(crate) async fn purchased_names(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT i.name FROM transaction_items i \
+         JOIN transactions t ON t.user_id = i.user_id AND t.id = i.transaction_id \
+         WHERE i.user_id = ? AND t.type = 'expense' AND i.total > 0",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 // ---------------------------------------------------------------- top items
 
 #[derive(Debug, Serialize)]
@@ -106,17 +116,18 @@ async fn top_items(
 ) -> AppResult<Json<Vec<CategoryTopItems>>> {
     let (from, to) = normalize_range(&params)?;
     let rows = lines(&state, &user.id, Some((rfc3339(from), rfc3339(to)))).await?;
-    Ok(Json(rank_top_items(rows)))
+    let matches = Matches::load(&state.pool, &user.id).await?;
+    Ok(Json(rank_top_items(rows, &matches)))
 }
 
-fn rank_top_items(rows: Vec<LineRow>) -> Vec<CategoryTopItems> {
+fn rank_top_items(rows: Vec<LineRow>, matches: &Matches) -> Vec<CategoryTopItems> {
     // category -> (name, item key -> TopItem)
     let mut by_category: HashMap<String, (String, HashMap<String, TopItem>)> = HashMap::new();
     for row in rows {
         let (_, items) = by_category
             .entry(row.category.clone())
             .or_insert_with(|| (row.category_name.clone(), HashMap::new()));
-        let identity = identify(&row.name);
+        let identity = matches.resolve(&row.name);
         let item = items.entry(identity.key).or_insert_with(|| TopItem {
             name: identity.display,
             total: 0.0,
@@ -221,6 +232,8 @@ pub struct PriceHistory {
     pub per_basis: Option<&'static str>,
     /// Every way a receipt printed this product.
     pub printed_as: Vec<String>,
+    /// Names this account folded into the product; each can be undone.
+    pub merged: Vec<String>,
     /// Oldest first, for charting.
     pub points: Vec<PricePoint>,
     pub latest_per_hundred: Option<f64>,
@@ -261,6 +274,7 @@ async fn price_list(
                 .to_lowercase()
         })
         .unwrap_or_default();
+    let matches = Matches::load(&state.pool, &user.id).await?;
     let rows = lines(&state, &user.id, None).await?;
     // Rows are newest first, so the first row per product is its latest purchase.
     let mut order: Vec<String> = Vec::new();
@@ -271,8 +285,9 @@ async fn price_list(
     // Products whose newest purchase so far was a promotion.
     let mut promo_only: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in priced(rows) {
-        let identity = identify(&row.name);
+        let identity = matches.resolve(&row.name);
         if search.is_empty()
+            || identify(&row.name).display.to_lowercase().contains(&search)
             || identity.display.to_lowercase().contains(&search)
             || row.name.to_lowercase().contains(&search)
         {
@@ -329,18 +344,22 @@ async fn price_history(
     if params.name.trim().is_empty() {
         return Err(AppError::validation("name must not be empty"));
     }
-    let key = item_key(&params.name);
+    let matches = Matches::load(&state.pool, &user.id).await?;
+    let key = matches.resolve(&params.name).key;
     let rows: Vec<LineRow> = priced(lines(&state, &user.id, None).await?)
-        .filter(|r| item_key(&r.name) == key)
+        .filter(|r| matches.resolve(&r.name).key == key)
         .collect();
-    build_history(rows)
+    build_history(rows, &matches)
         .map(Json)
         .ok_or(AppError::NotFound("item"))
 }
 
-fn build_history(mut rows: Vec<LineRow>) -> Option<PriceHistory> {
-    // Rows are newest first: the latest purchase names the product.
-    let identity: ItemIdentity = identify(&rows.first()?.name);
+fn build_history(mut rows: Vec<LineRow>, matches: &Matches) -> Option<PriceHistory> {
+    // Every row is the same product, so any of them names it; prefer one whose size is known.
+    let identity = rows
+        .iter()
+        .map(|r| matches.resolve(&r.name))
+        .max_by_key(|i| i.size.is_some())?;
     rows.reverse(); // oldest first
     let mut printed_as: Vec<String> = Vec::new();
     let points: Vec<PricePoint> = rows
@@ -413,6 +432,7 @@ fn build_history(mut rows: Vec<LineRow>) -> Option<PriceHistory> {
         per_basis: per.map(|(_, b)| b),
         latest_per_hundred: per.map(|(p, _)| p),
         printed_as,
+        merged: matches.merged_into(&identity.key),
         latest,
         average,
         min: prices.iter().copied().fold(f64::INFINITY, f64::min),
@@ -447,12 +467,6 @@ mod tests {
             weight: None,
             total,
         }
-    }
-
-    #[test]
-    fn keys_ignore_case_and_spacing() {
-        assert_eq!(item_key("  LE  MINERALE 600ML "), "le minerale|600ml");
-        assert_eq!(item_key("Le Minerale 600 ml"), "le minerale|600ml");
     }
 
     #[test]
@@ -495,7 +509,7 @@ mod tests {
                 130000.0,
             ),
         ];
-        let ranked = rank_top_items(rows);
+        let ranked = rank_top_items(rows, &Matches::default());
         assert_eq!(ranked[0].category, "Transport");
         let food = &ranked[1];
         assert_eq!(food.items_total, 25700.0);
@@ -538,7 +552,7 @@ mod tests {
                 9900.0,
             ),
         ];
-        let history = build_history(rows).unwrap();
+        let history = build_history(rows, &Matches::default()).unwrap();
         assert_eq!(history.name, "Le Minerale 600 ml");
         assert_eq!(history.size.as_deref(), Some("600 ml"));
         // Printings that differ only in case are listed once.
@@ -587,7 +601,7 @@ mod tests {
                 3500.0,
             ),
         ];
-        let history = build_history(rows).unwrap();
+        let history = build_history(rows, &Matches::default()).unwrap();
         assert_eq!(history.points.len(), 2);
         assert!(history.points[1].promo);
         assert_eq!(

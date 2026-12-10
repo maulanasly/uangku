@@ -1,12 +1,13 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
-	import { chartGeometry } from '#lib/prices.js';
+	import { chartGeometry, priceHref } from '#lib/prices.js';
 	import { formatQuantity } from '#lib/shopping.js';
-	import type { PriceHistory } from '#lib/types.js';
+	import type { PriceHistory, PriceSummary } from '#lib/types.js';
 
 	const WIDTH = 600;
 	const HEIGHT = 200;
@@ -15,6 +16,11 @@
 	let history = $state<PriceHistory | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
+
+	let others = $state<PriceSummary[]>([]);
+	let sameAs = $state('');
+	let saving = $state(false);
+	let matchError = $state<string | null>(null);
 
 	const money = (v: number) => formatExact(v, currency.symbol);
 	const chart = $derived(
@@ -28,18 +34,51 @@
 		loading = true;
 		error = null;
 		history = null;
+		sameAs = '';
+		matchError = null;
 		if (!current.trim()) {
 			error = 'No item was chosen';
 			loading = false;
 			return;
 		}
 		try {
-			history = await api.priceHistory(current);
+			const [found, list] = await Promise.all([api.priceHistory(current), api.listPrices()]);
+			history = found;
+			others = list.filter((o) => o.name !== found.name);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
 			loading = false;
 		}
+	}
+
+	async function change(action: () => Promise<string>) {
+		saving = true;
+		matchError = null;
+		try {
+			const target = await action();
+			if (target === name) await load(target);
+			else await goto(priceHref(target));
+		} catch (e) {
+			matchError = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
+	}
+
+	function mergeInto(event: SubmitEvent) {
+		event.preventDefault();
+		const from = history?.name;
+		if (!from || !sameAs) return;
+		change(async () => (await api.mergeProduct(from, sameAs)).name);
+	}
+
+	function undo(alias: string) {
+		const kept = history?.name ?? name;
+		change(async () => {
+			await api.undoMerge(alias);
+			return kept;
+		});
 	}
 
 	$effect(() => {
@@ -180,6 +219,47 @@
 			{/each}
 		</ul>
 	</section>
+
+	{#if others.length > 0 || history.merged.length > 0}
+		<section class="card" aria-labelledby="match-title">
+			<h2 id="match-title">Printed under another name?</h2>
+			{#if matchError}
+				<p class="error" role="alert">Could not change this: {matchError}.</p>
+			{/if}
+			{#if history.merged.length > 0}
+				<ul class="merged">
+					{#each history.merged as alias (alias)}
+						<li>
+							<span class="main">Includes {alias}</span>
+							<button
+								disabled={saving}
+								onclick={() => undo(alias)}
+								aria-label={`Separate ${alias} again`}>Undo</button
+							>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if others.length > 0}
+				<form class="match" onsubmit={mergeInto}>
+					<label>
+						This is the same product as
+						<select bind:value={sameAs} required>
+							<option value="" disabled>Choose a product</option>
+							{#each others as other (other.name)}
+								<option value={other.name}>{other.name}</option>
+							{/each}
+						</select>
+					</label>
+					<button disabled={saving || !sameAs}>{saving ? 'Saving…' : 'Join their prices'}</button>
+				</form>
+				<p class="muted meta hint">
+					Both price histories become one, under the name you choose. Saved transactions do not
+					change, and you can undo it.
+				</p>
+			{/if}
+		</section>
+	{/if}
 {/if}
 
 <style>
@@ -211,6 +291,7 @@
 	}
 
 	.merchants li,
+	.merged li,
 	.purchases a {
 		display: flex;
 		align-items: center;
@@ -234,6 +315,26 @@
 		text-decoration: underline;
 	}
 
+	.match {
+		display: flex;
+		align-items: end;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.match label {
+		display: grid;
+		gap: 0.25rem;
+		flex: 1 1 14rem;
+		min-width: 0;
+		font-size: 0.875rem;
+		color: var(--muted);
+	}
+
+	.hint {
+		margin: 0.5rem 0 0;
+	}
+
 	.main {
 		flex: 1;
 		display: flex;
@@ -242,6 +343,7 @@
 	}
 
 	.price {
+		max-width: 50%;
 		display: flex;
 		flex-direction: column;
 		align-items: flex-end;

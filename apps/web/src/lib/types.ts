@@ -236,6 +236,8 @@ export interface PriceHistory {
 	size: string | null;
 	perBasis: string | null;
 	printedAs: string[];
+	/** Names this account folded into the product; each can be undone. */
+	merged: string[];
 	/** Oldest first. */
 	points: PricePoint[];
 	latestPerHundred: number | null;
@@ -245,4 +247,10 @@ export interface PriceHistory {
 	max: number;
 	/** Cheapest latest price first. */
 	merchants: MerchantPrice[];
+}
+
+/** Two product names that look like one: `name` would be folded into `into`. */
+export interface ProductSuggestion {
+	name: string;
+	into: string;
 }

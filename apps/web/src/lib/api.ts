@@ -3,6 +3,7 @@ import type {
 	CategoryTopItems,
 	PriceHistory,
 	PriceSummary,
+	ProductSuggestion,
 	CheckoutResult,
 	ShoppingItemInput,
 	ShoppingItemPatch,
@@ -179,7 +180,14 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		listPrices: (search = '') =>
 			request<PriceSummary[]>('GET', `/api/prices${buildQuery({ search })}`),
 		priceHistory: (name: string) =>
-			request<PriceHistory>('GET', `/api/prices/history${buildQuery({ name })}`)
+			request<PriceHistory>('GET', `/api/prices/history${buildQuery({ name })}`),
+		productSuggestions: () => request<ProductSuggestion[]>('GET', '/api/products/suggestions'),
+		mergeProduct: (name: string, into: string) =>
+			request<{ name: string }>('POST', '/api/products/merge', { name, into }),
+		undoMerge: (name: string) =>
+			request<void>('DELETE', `/api/products/merge${buildQuery({ name })}`),
+		separateProducts: (name: string, other: string) =>
+			request<void>('POST', '/api/products/separate', { name, other })
 	};
 }
 
