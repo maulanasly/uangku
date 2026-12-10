@@ -108,3 +108,17 @@ fn dutch_slip_pairs_the_dish_with_its_price() {
     assert_eq!(names, ["Br. Zoutvlees"]);
     assert!(data.reconciliation_warning.is_none());
 }
+
+#[test]
+fn a_multiplication_sign_reads_like_the_letter() {
+    let parse = |sign: &str| {
+        let text = format!(
+            "YOGYA JUNCTION\n2.0 {sign} 5500\nITEM # 02431796\nMO FD KELIT 40GR\n11.000\nSUBTOTAL 11.000\nTOTAL 11.000"
+        );
+        receipt_from_local(&text, &json!({ "text": text }))
+    };
+    let (letter, symbol) = (parse("X"), parse("×"));
+    assert_eq!(symbol.items.len(), letter.items.len());
+    assert_eq!(symbol.items[0].quantity, letter.items[0].quantity);
+    assert_eq!(symbol.items[0].quantity, 2.0);
+}

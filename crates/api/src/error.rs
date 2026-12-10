@@ -27,6 +27,24 @@ impl AppError {
     }
 }
 
+/// For the command line; HTTP responses are built in `into_response`.
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unauthorized(m)
+            | Self::ServiceUnavailable(m)
+            | Self::BadGateway(m)
+            | Self::UnsupportedMediaType(m)
+            | Self::Validation(m)
+            | Self::Conflict(m) => f.write_str(m),
+            Self::Forbidden(m) => f.write_str(m),
+            Self::TooManyRequests(_) => f.write_str("too many attempts"),
+            Self::NotFound(what) => write!(f, "{what} not found"),
+            Self::Internal(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 impl From<sqlx::Error> for AppError {
     fn from(err: sqlx::Error) -> Self {
         if let sqlx::Error::Database(db) = &err {

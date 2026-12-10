@@ -18,7 +18,10 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/tmp
-MemoryMax=768M
+# Peaks near 830 MB on full-size phone photos at the default batch of 6; 1 GB leaves
+# room for a burst of three. Measured 2026-12-11.
+MemoryMax=1G
+Environment=MALLOC_ARENA_MAX=2
 
 [Install]
 WantedBy=multi-user.target

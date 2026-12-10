@@ -85,13 +85,13 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | ID | Priority | Story | Acceptance criteria | State |
 |---|---|---|---|---|
 | WEB-060 | P0 | VPS deployment | Binary, systemd unit, TLS proxy, environment config | Partial (files in `deploy/`; never deployed) |
-| WEB-061 | P0 | SQLite backups | Scheduled snapshots, retention, restore drill, off-host copy | Partial (snapshots and runbook exist; restore drill and off-host copy not done) |
+| WEB-061 | P0 | SQLite backups | Scheduled snapshots, retention, restore drill, off-host copy | Partial (snapshots, photos, `--verify-backup`, and `make pull-backups` exist; never run against a server) |
 | WEB-062 | P0 | Secret handling | No provider secret in browser assets or logs | Open (no providers wired yet) |
-| WEB-063 | P0 | Resource test | Stable within 2 GB RAM and 2 CPU cores under a stated load | Open (never measured) |
+| WEB-063 | P0 | Resource test | Stable within 2 GB RAM and 2 CPU cores under a stated load | Partial (rehearsal on a copy with production build and unit limits: 10 concurrent readers, ~1,200 req/s, p99 38 ms; scans 0.7 s median; OCR peak 782 MB) |
 | WEB-064 | P1 | Rate limiting | Auth endpoints limited per client; OCR endpoint limited | Done (auth per IP, OCR 30/hour per account) |
 | WEB-065 | P1 | Monitoring | Logs, health, disk usage, and backup age are observable | Partial (health endpoints and logs; no alerting) |
 | WEB-066 | P0 | Email verification | New accounts confirm their email before full access | Open |
-| WEB-067 | P0 | Password reset | A user can reset a forgotten password by email | Open |
+| WEB-067 | P0 | Password reset | A user can reset a forgotten password by email | Partial (`--set-password` on the server; no email) |
 | WEB-068 | P1 | CSRF token | Mutating requests carry a per-session token | Open (relies on SameSite=Lax, JSON bodies, and CORS) |
 
 ## Later

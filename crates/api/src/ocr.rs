@@ -374,6 +374,8 @@ pub fn receipt_from_local(text: &str, raw: &Value) -> ReceiptData {
         .and_then(Value::as_array)
         .and_then(|lines| text_from_boxes(lines))
         .unwrap_or_else(|| text.to_string());
+    // The engine reads the same print as either; the parser knows the plain ones.
+    let rows = rows.replace('×', "X").replace('：', ":");
     let mut data = text_to_receipt(&rows);
     data.raw_text = Some(rows);
     data

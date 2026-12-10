@@ -9,13 +9,50 @@ use axum::{
     http::{HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rust_embed::RustEmbed;
+use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 #[derive(RustEmbed)]
 #[folder = "../../apps/web/build"]
 struct Assets;
 
 const IMMUTABLE_PREFIX: &str = "_app/immutable/";
+
+/// Only the app's own files may run or load. The shell has one inline script, which
+/// SvelteKit writes, so it is allowed by hash: a script injected into a page is not.
+static POLICY: LazyLock<HeaderValue> = LazyLock::new(|| {
+    let shell = Assets::get("index.html").map(|f| f.data.into_owned());
+    let html = String::from_utf8_lossy(shell.as_deref().unwrap_or_default()).into_owned();
+    let hashes: String = inline_scripts(&html)
+        .iter()
+        .map(|s| {
+            format!(
+                " 'sha256-{}'",
+                STANDARD.encode(Sha256::digest(s.as_bytes()))
+            )
+        })
+        .collect();
+    HeaderValue::from_str(&format!(
+        "default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; \
+         frame-ancestors 'none'"
+    ))
+    .expect("the policy is a valid header")
+});
+
+/// Bodies of `<script>` elements without a `src`.
+fn inline_scripts(html: &str) -> Vec<&str> {
+    html.split("<script")
+        .skip(1)
+        .filter_map(|rest| {
+            let (attributes, rest) = rest.split_once('>')?;
+            let (body, _) = rest.split_once("</script>")?;
+            (!attributes.contains("src=")).then_some(body)
+        })
+        .collect()
+}
 
 pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
@@ -71,6 +108,7 @@ fn asset(path: &str, bytes: Vec<u8>) -> Response {
                     .unwrap_or(HeaderValue::from_static("application/octet-stream")),
             ),
             (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
+            (header::CONTENT_SECURITY_POLICY, POLICY.clone()),
         ],
         bytes,
     )
@@ -93,6 +131,20 @@ mod tests {
         assert_eq!(
             nested.headers().get(header::CONTENT_TYPE).unwrap(),
             "text/html"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_policy_allows_the_shells_script_by_hash_only() {
+        let root = serve(Uri::from_static("/")).await;
+        let policy = root.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(policy.contains("script-src 'self' 'sha256-"), "{policy}");
+        assert!(!policy.contains("script-src 'self' 'unsafe-inline'"));
+        assert_eq!(
+            inline_scripts("<script src=\"a.js\"></script><script type=\"x\">b()</script>"),
+            ["b()"]
         );
     }
 

@@ -22,6 +22,7 @@ Configuration (environment variables):
 | `UANGKU_LLM_BASE_URL` | unset | OpenAI-compatible API root, e.g. `https://api.openai.com/v1` |
 | `UANGKU_LLM_API_KEY` | unset | Bearer token for that API |
 | `UANGKU_LLM_MODEL` | `gpt-4o-mini` | Vision model name |
+| `UANGKU_REGISTRATION` | `open` | `invite` lets people sign up only with a group invite. Any other value also closes sign-ups |
 | `UANGKU_SCAN_CAPTURE_DIR` | unset | Keep receipt scans as training data under this directory (see below) |
 | `UANGKU_SCAN_CAPTURE_EMAILS` | unset | Comma-separated accounts whose scans are kept. Capture is off unless both are set |
 | `UANGKU_OCR_FIXTURE_TEXT` / `_FILE` | unset | Used by `fixture` mode for tests and the browser click-through |
@@ -124,6 +125,7 @@ Record endpoints act on the personal space, or on the group named in an `X-Space
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/auth/register` | `{email, password}`; seeds the three default categories for the new account; sets the session cookie |
+| GET | `/api/auth/config` | `{openRegistration}`, without signing in |
 | POST | `/api/auth/login` | Same body; `401` with an identical message for unknown email and wrong password |
 | POST | `/api/auth/logout` | Deletes the session and clears the cookie |
 | GET | `/api/auth/me` | Current user with `currency` and `theme` |

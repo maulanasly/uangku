@@ -8,6 +8,8 @@ Type=oneshot
 User=uangku
 Group=uangku
 Environment=UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite
+# Copies receipt photos to backups/scans. Harmless when there are none.
+Environment=UANGKU_SCAN_CAPTURE_DIR=/var/lib/uangku/scans
 # Usage: --backup <dir> [keep]
 ExecStart=/opt/uangku/uangku-api --backup /var/lib/uangku/backups 14
 StateDirectory=uangku

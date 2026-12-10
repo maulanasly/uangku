@@ -514,6 +514,17 @@ describe('uangku web', () => {
 		assert.equal(await page.locator('.row', { hasText: 'Warung Made' }).count(), 0);
 	});
 
+	it('explains invite-only sign-ups, and lets an invited person through', async () => {
+		const visitor = await (await browser.newContext()).newPage();
+		await visitor.route('**/api/auth/config', (route) => route.fulfill({ json: { openRegistration: false } }));
+		await visitor.goto(`${BASE}/register`);
+		await visitor.getByText('Sign-ups are by invitation.').waitFor();
+		assert.equal(await visitor.getByLabel('Email').count(), 0);
+		await visitor.goto(`${BASE}/register?next=${encodeURIComponent(`/join#${'a'.repeat(64)}`)}`);
+		await visitor.getByLabel('Email').waitFor();
+		await visitor.context().close();
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();

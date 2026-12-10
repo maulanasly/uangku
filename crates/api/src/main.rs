@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
-use uangku_api::{AppState, backup, config::Config, db, scans};
+use uangku_api::{AppState, auth, backup, config::Config, db, scans};
 
 const HELP: &str = "\
 uangku-api — Uangku web API
@@ -11,6 +11,11 @@ Usage:
   uangku-api                          Start the server
   uangku-api --backup <dir> [keep]    Write a consistent SQLite snapshot and exit
                                       (default keep: 7, newest kept)
+                                      Receipt photos are copied to <dir>/scans when
+                                      UANGKU_SCAN_CAPTURE_DIR is set
+  uangku-api --verify-backup <file>   Check that a snapshot can be restored
+  uangku-api --add-user <email>       Create an account; password from standard input
+  uangku-api --set-password <email>   Replace a password and sign that account out
   uangku-api --export-scans <dir>     Write captured receipt scans as labels.jsonl
                                       plus images/ for training, then exit
   uangku-api --replay-scans           Re-parse captured scans with the current pipeline
@@ -23,6 +28,7 @@ Environment:
   UANGKU_BIND           127.0.0.1:8080
   UANGKU_CORS_ORIGIN    http://localhost:5173
   UANGKU_SECURE_COOKIES set to 0 to omit Secure from the session cookie (plain HTTP)
+  UANGKU_REGISTRATION   open (default), or invite: sign-ups need a group invite
   UANGKU_TRUST_PROXY    set to 1 behind a proxy that overwrites X-Forwarded-For
   UANGKU_OCR_PROVIDER   auto (default), local, llm, or fixture
   UANGKU_OCR_LOCAL_URL  RapidOCR sidecar, default http://127.0.0.1:8090
@@ -63,8 +69,53 @@ async fn main() -> anyhow::Result<()> {
                     Some(value) => value.parse::<usize>()?,
                     None => 7,
                 };
-                let path = backup::create(&config.database_url, &PathBuf::from(dir), keep).await?;
+                let dir = PathBuf::from(dir);
+                let path = backup::create(&config.database_url, &dir, keep).await?;
                 println!("{}", path.display());
+                if let Ok(photos) = std::env::var("UANGKU_SCAN_CAPTURE_DIR")
+                    && !photos.trim().is_empty()
+                {
+                    let copied = backup::copy_photos(&PathBuf::from(photos), &dir)?;
+                    println!("{copied} new receipt photos copied");
+                }
+                return Ok(());
+            }
+            "--verify-backup" => {
+                let file = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--verify-backup requires a snapshot file"))?;
+                let v = backup::verify(&PathBuf::from(&file)).await?;
+                println!(
+                    "{file}: ok, {} accounts, {} transactions, newest {}, {} photos missing",
+                    v.accounts,
+                    v.transactions,
+                    v.newest.as_deref().unwrap_or("none"),
+                    v.missing_photos
+                );
+                return Ok(());
+            }
+            "--add-user" | "--set-password" => {
+                let email = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("{arg} requires an email address"))?;
+                let password = read_password()?;
+                let pool = db::connect(&config.database_url, 1).await?;
+                let result = if arg == "--add-user" {
+                    let mut tx = pool.begin().await?;
+                    let made = auth::create_user(&mut tx, &email, &password, "Rp").await;
+                    if made.is_ok() {
+                        tx.commit().await?;
+                    }
+                    made.map(|_| "account created")
+                } else {
+                    auth::set_password(&pool, &email, &password)
+                        .await
+                        .map(|()| "password replaced; signed out everywhere")
+                };
+                match result {
+                    Ok(done) => println!("{email}: {done}"),
+                    Err(error) => anyhow::bail!("{email}: {error}"),
+                }
                 return Ok(());
             }
             "--export-scans" => {
@@ -166,6 +217,17 @@ fn print_replay(replays: &[scans::Replay]) {
             mean * 100.0
         );
     }
+}
+
+/// One line from standard input, never an argument: those show up in `ps` and history.
+fn read_password() -> anyhow::Result<String> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        eprint!("New password (it will be visible): ");
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 async fn shutdown_signal() {
