@@ -12,7 +12,7 @@
 	const links = [
 		{ href: '/dashboard', label: 'Dashboard', also: ['/scanner'] },
 		{ href: '/transactions', label: 'Transactions', also: [] },
-		{ href: '/analytics', label: 'Analytics', also: [] },
+		{ href: '/analytics', label: 'Analytics', also: ['/prices'] },
 		{ href: '/lists', label: 'Lists', also: [] },
 		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories'] }
 	];

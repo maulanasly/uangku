@@ -1,5 +1,8 @@
 import type {
 	Budget,
+	CategoryTopItems,
+	PriceHistory,
+	PriceSummary,
 	CheckoutResult,
 	ShoppingItemInput,
 	ShoppingItemPatch,
@@ -170,7 +173,13 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		},
 
 		spending: (from: string, to: string) =>
-			request<Spending>('GET', `/api/analytics/spending${buildQuery({ from, to })}`)
+			request<Spending>('GET', `/api/analytics/spending${buildQuery({ from, to })}`),
+		topItems: (from: string, to: string) =>
+			request<CategoryTopItems[]>('GET', `/api/analytics/top-items${buildQuery({ from, to })}`),
+		listPrices: (search = '') =>
+			request<PriceSummary[]>('GET', `/api/prices${buildQuery({ search })}`),
+		priceHistory: (name: string) =>
+			request<PriceHistory>('GET', `/api/prices/history${buildQuery({ name })}`)
 	};
 }
 

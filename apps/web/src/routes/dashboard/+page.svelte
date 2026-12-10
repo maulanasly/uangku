@@ -28,6 +28,7 @@
 	const current = $derived(isCurrentMonth(month));
 	const pace = $derived(monthPace(month));
 	const totalSpent = $derived(spending?.total ?? 0);
+	const received = $derived(spending?.received ?? 0);
 	// Progress counts only categories that have a budget for this month.
 	const progress = $derived(budgetProgress(spending?.categories ?? [], budgets));
 	const spentByCategory = $derived(
@@ -126,6 +127,23 @@
 		{/if}
 	</section>
 
+	{#if received > 0}
+		<!-- Secondary to "left to spend": money in, money out, and what remains. -->
+		<section class="card flow" aria-labelledby="flow-title">
+			<h2 id="flow-title">Money in and out</h2>
+			<dl class="money">
+				<div><dt>Received</dt><dd>{formatMoney(received, currency.symbol)}</dd></div>
+				<div><dt>Spent</dt><dd>{formatMoney(totalSpent, currency.symbol)}</dd></div>
+				<div>
+					<dt>{received >= totalSpent ? 'Kept' : 'Spent beyond income'}</dt>
+					<dd class:over={received < totalSpent}>
+						{formatMoney(Math.abs(received - totalSpent), currency.symbol)}
+					</dd>
+				</div>
+			</dl>
+		</section>
+	{/if}
+
 	{#if budgets.length > 0}
 		<section class="card stack" aria-labelledby="by-budget">
 			<h2 id="by-budget">By budget</h2>
@@ -155,7 +173,7 @@
 		</section>
 	{/if}
 
-	{#if totalSpent === 0 && budgets.length === 0}
+	{#if totalSpent === 0 && budgets.length === 0 && received === 0}
 		<p class="muted">
 			Nothing recorded for {monthLabel(month)}.
 			<a href="/transactions/new">Add a transaction</a> to start tracking it.
@@ -168,6 +186,32 @@
 		display: flex;
 		gap: 0.5rem;
 		flex-wrap: wrap;
+	}
+
+	.flow {
+		margin-bottom: 1rem;
+	}
+
+	.flow dl {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.5rem;
+		margin: 0;
+	}
+
+	.flow dt {
+		font-size: 0.8rem;
+		color: var(--muted);
+	}
+
+	.flow dd {
+		margin: 0;
+		font-weight: 600;
+		font-size: 1.1rem;
+	}
+
+	.flow dd.over {
+		color: var(--danger);
 	}
 
 	.focus {

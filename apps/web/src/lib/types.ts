@@ -94,8 +94,11 @@ export interface CategorySpending {
 export interface Spending {
 	from: string;
 	to: string;
+	/** Spending only. */
 	total: number;
 	previousTotal: number;
+	/** Income in the same range, never part of `total`. */
+	received: number;
 	isDaily: boolean;
 	points: SpendingPoint[];
 	categories: CategorySpending[];
@@ -173,4 +176,73 @@ export interface ShoppingItemPatch extends Partial<ShoppingItemInput> {
 export interface CheckoutResult {
 	transaction: Transaction;
 	list: ShoppingList;
+}
+
+export interface TopItem {
+	name: string;
+	total: number;
+	purchaseCount: number;
+}
+
+export interface CategoryTopItems {
+	category: string;
+	name: string;
+	itemsTotal: number;
+	items: TopItem[];
+}
+
+export interface PriceSummary {
+	/** Readable product name with size, e.g. `Kanzler Singles Keju 65 g`. */
+	name: string;
+	size: string | null;
+	purchaseCount: number;
+	lastDate: string;
+	lastMerchant: string;
+	latestUnitPrice: number;
+	latestPerHundred: number | null;
+	/** `100 ml` or `100 g`. */
+	perBasis: string | null;
+}
+
+export interface PricePoint {
+	transactionId: string;
+	date: string;
+	merchant: string;
+	/** The shop prices compare by: the chain when there is one. */
+	shop: string;
+	/** The name as the receipt printed it. */
+	printedAs: string;
+	/** A promotion line: shown, but left out of the regular price. */
+	promo: boolean;
+	perHundred: number | null;
+	quantity: number;
+	unitPrice: number | null;
+	weight: number | null;
+	total: number;
+	/** The recorded unit price, or total / quantity when only a total was recorded. */
+	effectiveUnitPrice: number;
+}
+
+export interface MerchantPrice {
+	merchant: string;
+	purchaseCount: number;
+	latestUnitPrice: number;
+	averageUnitPrice: number;
+	lastDate: string;
+}
+
+export interface PriceHistory {
+	name: string;
+	size: string | null;
+	perBasis: string | null;
+	printedAs: string[];
+	/** Oldest first. */
+	points: PricePoint[];
+	latestPerHundred: number | null;
+	latest: number;
+	average: number;
+	min: number;
+	max: number;
+	/** Cheapest latest price first. */
+	merchants: MerchantPrice[];
 }
