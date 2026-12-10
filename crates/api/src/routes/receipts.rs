@@ -22,6 +22,9 @@ pub struct ParseResponse {
     /// transaction to turn the scan into a labelled example.
     #[serde(rename = "scanId")]
     pub scan_id: Option<String>,
+    /// The transaction an earlier scan of this same photo was saved as.
+    #[serde(rename = "previousTransactionId")]
+    pub previous_transaction_id: Option<String>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -86,6 +89,7 @@ async fn parse(
 
     // Capture is best effort: a full disk must not cost the user their draft.
     let mut scan_id = None;
+    let mut previous_transaction_id = None;
     if let Some(capture) = state
         .scan_capture
         .as_ref()
@@ -95,7 +99,10 @@ async fn parse(
             .record(&state.pool, &user, bytes, &mime, &outcome)
             .await
         {
-            Ok(id) => scan_id = Some(id),
+            Ok((id, previous)) => {
+                scan_id = Some(id);
+                previous_transaction_id = previous;
+            }
             Err(error) => tracing::warn!(%error, "could not keep the receipt scan"),
         }
     }
@@ -104,5 +111,6 @@ async fn parse(
         provider: outcome.provider,
         receipt: outcome.receipt,
         scan_id,
+        previous_transaction_id,
     }))
 }

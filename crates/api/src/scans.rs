@@ -109,7 +109,8 @@ impl ScanCapture {
         &self.store
     }
 
-    /// Stores the image and the parse; returns the scan id.
+    /// Stores the image and the parse. Returns the scan id, and the transaction an earlier
+    /// scan of this same photo was saved as, if any.
     pub async fn record(
         &self,
         pool: &SqlitePool,
@@ -117,7 +118,7 @@ impl ScanCapture {
         bytes: Vec<u8>,
         mime: &str,
         outcome: &OcrOutcome,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<(String, Option<String>)> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now();
         let extension = match mime {
@@ -154,7 +155,16 @@ impl ScanCapture {
         .bind(serde_json::to_string(&outcome.receipt)?)
         .execute(pool)
         .await?;
-        Ok(id)
+        let previous = sqlx::query_scalar(
+            "SELECT t.id FROM receipt_scans s \
+             JOIN transactions t ON t.user_id = s.user_id AND t.id = s.transaction_id \
+             WHERE s.user_id = ? AND s.image_sha256 = ? LIMIT 1",
+        )
+        .bind(&user.id)
+        .bind(&sha256)
+        .fetch_optional(pool)
+        .await?;
+        Ok((id, previous))
     }
 }
 
@@ -216,6 +226,7 @@ struct LabelItem {
     unit_price: Option<f64>,
     weight: Option<f64>,
     total: f64,
+    discount: f64,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -316,7 +327,7 @@ async fn label_for(
         return Ok(None);
     };
     let items = sqlx::query_as::<_, LabelItem>(
-        "SELECT name, quantity, unit_price, weight, total FROM transaction_items \
+        "SELECT name, quantity, unit_price, weight, total, discount FROM transaction_items \
          WHERE user_id = ? AND transaction_id = ? ORDER BY position",
     )
     .bind(user_id)

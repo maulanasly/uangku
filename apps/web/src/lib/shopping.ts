@@ -21,10 +21,40 @@ export function formatQuantity(quantity: number): string {
 	return Number.isInteger(quantity) ? String(quantity) : String(Number(quantity.toFixed(3)));
 }
 
+/**
+ * What was really bought: cancelled lines are left out, and a negative one also
+ * undoes the purchase it reverses, which receipts print as an earlier line.
+ */
+export function purchasedLines(items: ReceiptItem[]): ReceiptItem[] {
+	const kept: ReceiptItem[] = [];
+	for (const item of items) {
+		const reversal = item.total < 0;
+		if (!reversal && item.status !== 'cancelled') {
+			kept.push({ ...item });
+			continue;
+		}
+		if (!reversal) continue;
+		const refund = -item.total;
+		const at = kept.findLastIndex(
+			(k) => k.name.trim().toLowerCase() === item.name.trim().toLowerCase() && k.total >= refund - 0.005
+		);
+		if (at === -1) continue;
+		const line = kept[at];
+		if (line.total - refund < 0.005) {
+			kept.splice(at, 1);
+		} else {
+			// Part of a multiple was cancelled: the rest was still bought.
+			line.quantity *= (line.total - refund) / line.total;
+			line.total -= refund;
+		}
+	}
+	return kept;
+}
+
 /** Turns lines read from a photo into list items, skipping cancelled ones. */
 export function itemsFromScan(items: ReceiptItem[]): ShoppingItemInput[] {
-	return items
-		.filter((item) => item.status !== 'cancelled' && item.name.trim() !== '')
+	return purchasedLines(items)
+		.filter((item) => item.name.trim() !== '')
 		.map((item) => ({
 			name: item.name.trim(),
 			quantity: item.quantity > 0 ? item.quantity : 1,
@@ -60,6 +90,7 @@ export function expenseDraft(
 			unitPrice: item.unitPrice,
 			weight: null,
 			total: item.total,
+			discount: 0,
 			position: index
 		}))
 	};

@@ -33,7 +33,10 @@ export interface TransactionItem {
 	quantity: number;
 	unitPrice: number | null;
 	weight: number | null;
+	/** The printed line total, before `discount`. */
 	total: number;
+	/** Taken off this line. */
+	discount: number;
 	position: number;
 }
 
@@ -55,6 +58,7 @@ export interface ItemInput {
 	unitPrice?: number | null;
 	weight?: number | null;
 	total: number;
+	discount?: number;
 }
 
 export interface TransactionInput {
@@ -135,6 +139,8 @@ export interface ReceiptParseResult {
 	receipt: ReceiptDraft;
 	/** Set when the server kept this scan as training data. */
 	scanId: string | null;
+	/** The transaction an earlier scan of this same photo was saved as. */
+	previousTransactionId: string | null;
 }
 
 export interface ShoppingListSummary {
@@ -277,4 +283,13 @@ export interface PriceTrends {
 	down: PriceChange[];
 	/** Changed too much to be believed; left out of the basket. */
 	outliers: PriceChange[];
+}
+
+/** Totals over every matching transaction, not only the loaded page. */
+export interface TransactionSummary {
+	count: number;
+	spent: number;
+	received: number;
+	/** Newest first. `month` is `YYYY-MM`. */
+	months: { month: string; count: number; spent: number; received: number }[];
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { describeLine, expenseDraft, formatQuantity, itemsFromScan, sumTotals } from './shopping';
+import {
+	describeLine,
+	expenseDraft,
+	formatQuantity,
+	itemsFromScan,
+	purchasedLines,
+	sumTotals
+} from './shopping';
 import type { ShoppingListItem } from './types';
 
 const money = (n: number) => `Rp${n}`;
@@ -48,6 +55,27 @@ describe('shopping helpers', () => {
 			{ name: 'Tea', quantity: 2, unitPrice: 5000, total: 10000 },
 			{ name: 'Rice', quantity: 1, unitPrice: null, total: 65000 }
 		]);
+	});
+
+	it('drops a cancelled line together with the purchase it reverses', () => {
+		const line = (name: string, quantity: number, total: number, cancelled = false) => ({
+			name,
+			quantity,
+			unitPrice: null,
+			weight: null,
+			total,
+			status: cancelled ? ('cancelled' as const) : ('purchased' as const)
+		});
+		// The owner's 2018 Indomaret receipt.
+		const oil = purchasedLines([
+			line('TEA', 1, 3950),
+			line('SOVIA M/GORENG 2L', 1, 26950),
+			line('SOVIA M/GORENG 2L', 1, -26950, true)
+		]);
+		expect(oil.map((i) => i.name)).toEqual(['TEA']);
+		// One of two cancelled leaves one; a stray reversal removes nothing else.
+		const part = purchasedLines([line('RICE', 2, 20000), line('RICE', 1, -10000, true), line('SALT', 1, -500)]);
+		expect(part.map((i) => [i.name, i.quantity, i.total])).toEqual([['RICE', 1, 10000]]);
 	});
 
 	it('prefills an expense from the ticked items', () => {

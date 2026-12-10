@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { groupByMonth } from '#lib/dates.js';
+	import { groupByMonth, utcOffset } from '#lib/dates.js';
 	import { formatDate } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
-	import type { Category, Transaction, TransactionQuery } from '#lib/types.js';
+	import type { Category, Transaction, TransactionQuery, TransactionSummary } from '#lib/types.js';
 
 	let categories = $state<Category[]>([]);
 	let transactions = $state<Transaction[]>([]);
@@ -24,17 +24,22 @@
 	const direction = $derived(orders[order].direction);
 
 	const categoryNames = $derived(new Map(categories.map((c) => [c.id, c.name])));
-	// Spending totals leave income out; income is shown on its own.
-	const total = $derived(
-		transactions.filter((t) => t.type !== 'income').reduce((sum, t) => sum + t.amount, 0)
-	);
-	const received = $derived(
-		transactions.filter((t) => t.type === 'income').reduce((sum, t) => sum + t.amount, 0)
-	);
+	const PAGE = 100;
+	let totals = $state<TransactionSummary | null>(null);
+	let loadingMore = $state(false);
+	// Totals cover every match, including rows not loaded yet. Income is on its own.
+	const total = $derived(totals?.spent ?? 0);
+	const received = $derived(totals?.received ?? 0);
+	const count = $derived(totals?.count ?? transactions.length);
+	const monthTotals = $derived(new Map((totals?.months ?? []).map((m) => [m.month, m])));
 	// By date, rows group into months with a subtotal each; by amount, one flat list.
 	const groups = $derived(
 		sort === 'date'
-			? groupByMonth(transactions)
+			? groupByMonth(transactions).map((g) => ({
+					...g,
+					total: monthTotals.get(g.key)?.spent ?? g.total,
+					received: monthTotals.get(g.key)?.received ?? g.received
+				}))
 			: [{ key: 'all', label: '', total, received, items: transactions }]
 	);
 	const filtering = $derived(search !== '' || category !== '');
@@ -46,14 +51,44 @@
 		const current = ++requestId;
 		loading = true;
 		error = null;
-		const query: TransactionQuery = { search, category, sort, direction };
+		const query: TransactionQuery = { search, category, sort, direction, limit: PAGE };
 		try {
-			const result = await api.listTransactions(query);
-			if (current === requestId) transactions = result;
+			const [result, all] = await Promise.all([
+				api.listTransactions(query),
+				api.transactionSummary({ search, category }, utcOffset())
+			]);
+			if (current === requestId) {
+				transactions = result;
+				totals = all;
+			}
 		} catch (e) {
 			if (current === requestId) error = e instanceof Error ? e.message : String(e);
 		} finally {
 			if (current === requestId) loading = false;
+		}
+	}
+
+	async function loadMore() {
+		const current = requestId;
+		loadingMore = true;
+		error = null;
+		try {
+			const more = await api.listTransactions({
+				search,
+				category,
+				sort,
+				direction,
+				limit: PAGE,
+				offset: transactions.length
+			});
+			if (current !== requestId) return;
+			// A row added meanwhile shifts the pages, so one could arrive twice.
+			const seen = new Set(transactions.map((t) => t.id));
+			transactions = [...transactions, ...more.filter((t) => !seen.has(t.id))];
+		} catch (e) {
+			if (current === requestId) error = e instanceof Error ? e.message : String(e);
+		} finally {
+			loadingMore = false;
 		}
 	}
 
@@ -139,9 +174,11 @@
 	</div>
 {:else}
 	<p class="muted summary money" aria-live="polite">
-		{transactions.length} shown{groups.length === 1
+		{transactions.length < count
+			? `${transactions.length} of ${count} shown`
+			: `${count} shown`}{sort === 'amount' || (totals?.months.length ?? 1) === 1
 			? `, ${formatExact(total, currency.symbol)} spent${received > 0 ? `, ${formatExact(received, currency.symbol)} received` : ''}`
-			: ` across ${groups.length} months`}
+			: ` across ${totals?.months.length} months`}
 	</p>
 	{#each groups as group (group.key)}
 		<section class="group" aria-label={group.label || 'Transactions'}>
@@ -177,9 +214,18 @@
 			</ul>
 		</section>
 	{/each}
+	{#if transactions.length < count}
+		<button class="more" onclick={loadMore} disabled={loadingMore}>
+			{loadingMore ? 'Loading…' : `Show ${Math.min(PAGE, count - transactions.length)} more`}
+		</button>
+	{/if}
 {/if}
 
 <style>
+	.more {
+		margin-top: 1rem;
+	}
+
 	.header-actions {
 		display: flex;
 		gap: 0.5rem;

@@ -120,6 +120,11 @@ export function percentChange(current: number, previous: number): number | null 
 	return ((current - previous) / previous) * 100;
 }
 
+/** Minutes the reader's clock is ahead of UTC. */
+export function utcOffset(now = new Date()): number {
+	return -now.getTimezoneOffset();
+}
+
 export interface MonthGroup<T> {
 	/** `YYYY-MM` in local time. */
 	key: string;

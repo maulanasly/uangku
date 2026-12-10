@@ -60,6 +60,10 @@ async function addTransaction({ merchant, category, amount, items = [] }) {
 		await page.getByLabel('Total').nth(index).fill(String(item.total));
 	}
 	await page.getByRole('button', { name: 'Save transaction' }).click();
+	// Some steps reuse an amount on the same day, which rightly asks first.
+	const different = page.getByRole('button', { name: 'It is different, save it' });
+	await Promise.race([atUrl(/\/transactions$/), different.waitFor().catch(() => {})]);
+	if (await different.isVisible()) await different.click();
 	await atUrl(/\/transactions$/);
 	await page.waitForSelector('.list');
 }
@@ -392,6 +396,50 @@ describe('uangku web', () => {
 		await page.getByText(/Indomaret: \+10% over the last 3 months/).waitFor();
 		await page.getByRole('button', { name: 'Alfamart' }).click();
 		await page.getByText(/Alfamart: not bought often enough/).waitFor();
+	});
+
+	it('warns before saving the same receipt twice, and keeps item discounts', async () => {
+		const scan = async () => {
+			await visit('/scanner');
+			await page.setInputFiles('input[type=file]', receiptPhoto);
+			await page.getByRole('button', { name: 'Read receipt' }).click();
+			await page.getByRole('heading', { name: 'Check what was read' }).waitFor();
+		};
+		// This receipt was saved earlier in the run, so it warns as soon as it is read.
+		await scan();
+		await page.getByText('You may already have this one.').waitFor();
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await page.getByText('You may already have this one.').waitFor();
+		assert.match(page.url(), /scanner/);
+
+		// A different amount is a different purchase. It also has a discounted item.
+		await page.getByLabel(/^Amount/).fill('12345');
+		await page.getByText('You may already have this one.').waitFor({ state: 'detached' });
+		if ((await page.getByLabel('Discount').count()) === 0)
+			await page.getByRole('button', { name: 'Add discounts' }).click();
+		await page.getByLabel('Discount').first().fill('2000');
+		await page.getByText(/655 less than the item/).waitFor();
+		await page.getByRole('button', { name: 'Save transaction' }).click();
+		await atUrl(/\/transactions$/);
+		await page.locator('.row', { hasText: 'Rp12.345' }).click();
+		await page.getByRole('heading', { name: 'Edit transaction' }).waitFor();
+		assert.equal(await page.getByLabel('Discount').first().inputValue(), '2.000');
+	});
+
+	it('loads more than one page of transactions and totals all of them', async () => {
+		for (let i = 0; i < 101; i++) {
+			const response = await page.request.post(`${BASE}/api/transactions`, {
+				data: { date: '2020-03-15T05:00:00Z', amount: 1000 + i, category: 'cat_food', merchant: 'Bulk' }
+			});
+			assert.equal(response.status(), 201);
+		}
+		await visit('/transactions');
+		await page.getByLabel('Search').fill('Bulk');
+		await page.getByText('100 of 101 shown, Rp106.050 spent').waitFor();
+		await page.getByRole('button', { name: 'Show 1 more' }).click();
+		await page.getByText('101 shown, Rp106.050 spent', { exact: true }).waitFor();
+		assert.equal(await page.locator('.row').count(), 101);
+		assert.equal(await page.getByRole('button', { name: /^Show/ }).count(), 0);
 	});
 
 	it('fits a 375px screen on every page without horizontal overflow', async () => {

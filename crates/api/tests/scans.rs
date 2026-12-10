@@ -243,3 +243,25 @@ async fn shopping_list_photos_are_parsed_but_not_kept() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn scanning_a_saved_photo_again_points_at_its_transaction() {
+    let dir = temp_dir("scans");
+    let client = capturing_client(&dir, &[EMAIL]).await;
+    let (_, first) = upload(&client).await;
+    assert!(first["previousTransactionId"].is_null());
+    let (_, saved) = call(
+        &client,
+        Method::POST,
+        "/api/transactions",
+        Some(transaction(first["scanId"].as_str(), false)),
+    )
+    .await;
+    let (_, again) = upload(&client).await;
+    assert_eq!(again["previousTransactionId"], saved["id"]);
+    // Once that transaction is gone there is nothing to point at.
+    let uri = format!("/api/transactions/{}", saved["id"].as_str().unwrap());
+    call(&client, Method::DELETE, &uri, None).await;
+    let (_, after) = upload(&client).await;
+    assert!(after["previousTransactionId"].is_null());
+}
