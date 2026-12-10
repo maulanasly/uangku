@@ -1,4 +1,8 @@
+import { spaceId } from './space-id.js';
 import type {
+	InvitePreview,
+	Space,
+	SpaceDetail,
 	Budget,
 	CategoryTopItems,
 	PriceHistory,
@@ -44,12 +48,25 @@ export function buildQuery(params: Record<string, string | number | undefined | 
 	return text ? `?${text}` : '';
 }
 
-export function createApi(fetchFn: Fetch = fetch, base = '') {
+/** `space` names the group a request is about; null is the personal space. */
+export function createApi(
+	fetchFn: Fetch = fetch,
+	base = '',
+	space: () => string | null = () => null
+) {
+	const inSpace = (): Record<string, string> => {
+		const id = space();
+		return id ? { 'x-space-id': id } : {};
+	};
+
 	async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
 		const response = await fetchFn(`${base}${path}`, {
 			method,
 			credentials: 'include',
-			headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+			headers: {
+				...inSpace(),
+				...(body === undefined ? {} : { 'content-type': 'application/json' })
+			},
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
 
@@ -75,8 +92,38 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 		login: (email: string, password: string) =>
 			request<User>('POST', '/api/auth/login', { email, password }),
 		logout: () => request<void>('POST', '/api/auth/logout'),
-		updatePreferences: (patch: Partial<Pick<User, 'currency' | 'theme'>>) =>
+		updatePreferences: (patch: Partial<Pick<User, 'currency' | 'theme' | 'displayName'>>) =>
 			request<User>('PATCH', '/api/auth/me', patch),
+
+		listSpaces: () => request<Space[]>('GET', '/api/spaces'),
+		getSpace: (id: string) => request<SpaceDetail>('GET', `/api/spaces/${encodeURIComponent(id)}`),
+		createSpace: (name: string, currency: string) =>
+			request<SpaceDetail>('POST', '/api/spaces', { name, currency }),
+		updateSpace: (id: string, patch: { name?: string; currency?: string }) =>
+			request<SpaceDetail>('PATCH', `/api/spaces/${encodeURIComponent(id)}`, patch),
+		deleteSpace: (id: string) =>
+			request<void>('DELETE', `/api/spaces/${encodeURIComponent(id)}`),
+		handOver: (id: string, userId: string) =>
+			request<SpaceDetail>('POST', `/api/spaces/${encodeURIComponent(id)}/owner`, { userId }),
+		removeMember: (id: string, userId: string) =>
+			request<void>(
+				'DELETE',
+				`/api/spaces/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`
+			),
+		createInvite: (id: string) =>
+			request<{ id: string; token: string; expiresAt: string }>(
+				'POST',
+				`/api/spaces/${encodeURIComponent(id)}/invites`
+			),
+		cancelInvite: (id: string, inviteId: string) =>
+			request<void>(
+				'DELETE',
+				`/api/spaces/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`
+			),
+		previewInvite: (token: string) =>
+			request<InvitePreview>('POST', '/api/invites/preview', { token }),
+		acceptInvite: (token: string) =>
+			request<SpaceDetail>('POST', '/api/invites/accept', { token }),
 
 		listCategories: () => request<Category[]>('GET', '/api/categories'),
 		createCategory: (input: { name: string; icon: string; kind?: CategoryKind }) =>
@@ -169,6 +216,7 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 			const response = await fetchFn(`${base}/api/receipts/parse`, {
 				method: 'POST',
 				credentials: 'include',
+				headers: inSpace(),
 				body: form
 			});
 			const text = await response.text();
@@ -205,4 +253,4 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 	};
 }
 
-export const api = createApi();
+export const api = createApi(undefined, '', spaceId);

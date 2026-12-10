@@ -23,7 +23,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, ocr::OcrOutcome, receipt_parser::ReceiptData};
+use crate::{
+    auth::{AuthUser, Space},
+    ocr::OcrOutcome,
+    receipt_parser::ReceiptData,
+};
 
 /// Filesystem image store. Keys are relative paths; the root is never exposed.
 #[derive(Debug, Clone)]
@@ -114,11 +118,12 @@ impl ScanCapture {
     pub async fn record(
         &self,
         pool: &SqlitePool,
-        user: &AuthUser,
+        space: &Space,
         bytes: Vec<u8>,
         mime: &str,
         outcome: &OcrOutcome,
     ) -> anyhow::Result<(String, Option<String>)> {
+        let user = &space.user;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now();
         let extension = match mime {
@@ -157,10 +162,11 @@ impl ScanCapture {
         .await?;
         let previous = sqlx::query_scalar(
             "SELECT t.id FROM receipt_scans s \
-             JOIN transactions t ON t.user_id = s.user_id AND t.id = s.transaction_id \
-             WHERE s.user_id = ? AND s.image_sha256 = ? LIMIT 1",
+             JOIN transactions t ON t.space_id = s.space_id AND t.id = s.transaction_id \
+             WHERE s.user_id = ? AND s.space_id = ? AND s.image_sha256 = ? LIMIT 1",
         )
         .bind(&user.id)
+        .bind(&space.id)
         .bind(&sha256)
         .fetch_optional(pool)
         .await?;
@@ -172,19 +178,20 @@ impl ScanCapture {
 /// not exist for this user or is already linked; saving the transaction still wins.
 pub async fn link(
     conn: &mut SqliteConnection,
-    user_id: &str,
+    space: &Space,
     scan_id: &str,
     transaction_id: &str,
     verified: bool,
 ) -> sqlx::Result<bool> {
     let result = sqlx::query(
-        "UPDATE receipt_scans SET transaction_id = ?, verified = ?, linked_at = ? \
+        "UPDATE receipt_scans SET transaction_id = ?, space_id = ?, verified = ?, linked_at = ? \
          WHERE user_id = ? AND id = ? AND transaction_id IS NULL",
     )
     .bind(transaction_id)
+    .bind(&space.id)
     .bind(verified)
     .bind(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
-    .bind(user_id)
+    .bind(&space.user.id)
     .bind(scan_id)
     .execute(conn)
     .await?;
@@ -193,7 +200,7 @@ pub async fn link(
 
 #[derive(FromRow)]
 struct ScanRow {
-    user_id: String,
+    space_id: Option<String>,
     id: String,
     created_at: String,
     image_key: String,
@@ -254,7 +261,7 @@ pub async fn export(
     let mut summary = ExportSummary::default();
 
     let scans = sqlx::query_as::<_, ScanRow>(
-        "SELECT user_id, id, created_at, image_key, image_mime, image_sha256, provider, \
+        "SELECT space_id, id, created_at, image_key, image_mime, image_sha256, provider, \
          ocr_json, parsed_json, transaction_id, verified \
          FROM receipt_scans ORDER BY created_at, id",
     )
@@ -280,7 +287,14 @@ pub async fn export(
         };
 
         let label = match &scan.transaction_id {
-            Some(transaction_id) => label_for(pool, &scan.user_id, transaction_id).await?,
+            Some(transaction_id) => {
+                label_for(
+                    pool,
+                    scan.space_id.as_deref().unwrap_or_default(),
+                    transaction_id,
+                )
+                .await?
+            }
             None => None,
         };
         if label.is_some() {
@@ -311,14 +325,14 @@ pub async fn export(
 
 async fn label_for(
     pool: &SqlitePool,
-    user_id: &str,
+    space_id: &str,
     transaction_id: &str,
 ) -> anyhow::Result<Option<Value>> {
     let Some(row) = sqlx::query_as::<_, LabelRow>(
         "SELECT date, amount, merchant, category, note, type AS kind \
-         FROM transactions WHERE user_id = ? AND id = ?",
+         FROM transactions WHERE space_id = ? AND id = ?",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(transaction_id)
     .fetch_optional(pool)
     .await?
@@ -328,9 +342,9 @@ async fn label_for(
     };
     let items = sqlx::query_as::<_, LabelItem>(
         "SELECT name, quantity, unit_price, weight, total, discount FROM transaction_items \
-         WHERE user_id = ? AND transaction_id = ? ORDER BY position",
+         WHERE space_id = ? AND transaction_id = ? ORDER BY position",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(transaction_id)
     .fetch_all(pool)
     .await?;
@@ -354,7 +368,7 @@ pub struct Replay {
 /// can be measured against the drafts users saw and their verified labels.
 pub async fn replay(pool: &SqlitePool) -> anyhow::Result<Vec<Replay>> {
     let scans = sqlx::query_as::<_, ScanRow>(
-        "SELECT user_id, id, created_at, image_key, image_mime, image_sha256, provider, \
+        "SELECT space_id, id, created_at, image_key, image_mime, image_sha256, provider, \
          ocr_json, parsed_json, transaction_id, verified \
          FROM receipt_scans WHERE ocr_json IS NOT NULL ORDER BY created_at, id",
     )
@@ -365,7 +379,14 @@ pub async fn replay(pool: &SqlitePool) -> anyhow::Result<Vec<Replay>> {
         let raw: Value = serde_json::from_str(scan.ocr_json.as_deref().unwrap_or("null"))?;
         let text = raw.get("text").and_then(Value::as_str).unwrap_or_default();
         let label = match (&scan.transaction_id, scan.verified) {
-            (Some(transaction_id), true) => label_for(pool, &scan.user_id, transaction_id).await?,
+            (Some(transaction_id), true) => {
+                label_for(
+                    pool,
+                    scan.space_id.as_deref().unwrap_or_default(),
+                    transaction_id,
+                )
+                .await?
+            }
             _ => None,
         };
         out.push(Replay {

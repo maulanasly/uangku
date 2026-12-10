@@ -88,7 +88,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 }
 
 /// 256 random bits, so storing only a SHA-256 digest is enough.
-fn new_token() -> String {
+pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("operating system RNG is available");
     hex::encode(bytes)
@@ -100,13 +100,13 @@ pub fn hash_token(token: &str) -> String {
 
 pub async fn seed_categories(
     conn: &mut SqliteConnection,
-    user_id: &str,
+    space_id: &str,
 ) -> Result<(), sqlx::Error> {
     for (id, name, icon, kind) in DEFAULT_CATEGORIES {
         sqlx::query(
-            "INSERT INTO categories (user_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO categories (space_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(user_id)
+        .bind(space_id)
         .bind(id)
         .bind(name)
         .bind(icon)
@@ -211,5 +211,57 @@ impl FromRequestParts<AppState> for AuthUser {
         user_for_token(&state.pool, &token)
             .await
             .ok_or_else(|| AppError::Unauthorized("session is invalid or expired".into()))
+    }
+}
+
+/// What other members see for `users u`: the chosen name, or the part of the email
+/// before the @. The address itself is never shown.
+pub const NAME_OF_USER: &str =
+    "COALESCE(NULLIF(u.display_name, ''), substr(u.email, 1, instr(u.email, '@') - 1))";
+
+/// Header naming the space a request reads or writes.
+pub const SPACE_HEADER: &str = "x-space-id";
+
+/// The space a request is about, which the caller is known to belong to.
+///
+/// This is the only check on who may see a space's records: handlers scope every query
+/// by `id` and need no check of their own. Without the header it is the caller's
+/// personal space, whose id is their account id.
+#[derive(Debug, Clone)]
+pub struct Space {
+    pub id: String,
+    pub user: AuthUser,
+}
+
+impl FromRequestParts<AppState> for Space {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        let Some(requested) = parts.headers.get(SPACE_HEADER) else {
+            return Ok(Self {
+                id: user.id.clone(),
+                user,
+            });
+        };
+        let id = requested
+            .to_str()
+            .map_err(|_| AppError::NotFound("group"))?
+            .to_string();
+        if id != user.id {
+            let member: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM space_members WHERE space_id = ? AND user_id = ?",
+            )
+            .bind(&id)
+            .bind(&user.id)
+            .fetch_optional(&state.pool)
+            .await?;
+            // The same answer whether the group exists or not.
+            member.ok_or(AppError::NotFound("group"))?;
+        }
+        Ok(Self { id, user })
     }
 }

@@ -61,6 +61,14 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | WEB-046 | P1 | Price trends | Same-shop price changes, items that went up or down, and a personal basket figure | Done (Analytics and item pages, ADR-0009) |
 | WEB-056 | P2 | Port item identity to Flutter | `lib/` groups items with the same rules and dictionaries as `crates/api/src/item_names.rs`, with the same unit cases | Open (deferred by the owner, ADR-0009) |
 
+## Groups
+
+| ID | Priority | Story | Acceptance criteria | State |
+|---|---|---|---|---|
+| WEB-070 | P1 | Groups | Share transactions, lists, and budgets by invite link; personal records stay private | Done (ADR-0010) |
+| WEB-071 | P1 | Split bills | Who paid, equal or custom shares, and who owes whom | Open |
+| WEB-072 | P2 | Personal share | A member's share of group spending shows in their own totals, counted once | Open |
+
 ## Receipt workflow
 
 | ID | Priority | Story | Acceptance criteria | State |

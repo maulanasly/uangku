@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
     ocr::{MAX_IMAGE_BYTES, image_mime},
     receipt_parser::ReceiptData,
@@ -36,12 +36,12 @@ pub fn router() -> Router<AppState> {
 
 async fn parse(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     mut multipart: Multipart,
 ) -> AppResult<Json<ParseResponse>> {
     state
         .ocr_limit
-        .check(&user.id)
+        .check(&space.user.id)
         .map_err(AppError::TooManyRequests)?;
 
     let mut image: Option<(Vec<u8>, String)> = None;
@@ -93,10 +93,10 @@ async fn parse(
     if let Some(capture) = state
         .scan_capture
         .as_ref()
-        .filter(|c| receipt && c.enabled_for(&user))
+        .filter(|c| receipt && c.enabled_for(&space.user))
     {
         match capture
-            .record(&state.pool, &user, bytes, &mime, &outcome)
+            .record(&state.pool, &space, bytes, &mime, &outcome)
             .await
         {
             Ok((id, previous)) => {

@@ -87,7 +87,10 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
                 Method::DELETE,
                 Method::OPTIONS,
             ])
-            .allow_headers([header::CONTENT_TYPE])
+            .allow_headers([
+                header::CONTENT_TYPE,
+                header::HeaderName::from_static(auth::SPACE_HEADER),
+            ])
             // Session cookies are cross-origin in development (Vite on :5173).
             .allow_credentials(true),
         Err(_) => CorsLayer::new(),

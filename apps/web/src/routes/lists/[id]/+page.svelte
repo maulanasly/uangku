@@ -6,6 +6,7 @@
 	import MoneyInput from '#lib/components/MoneyInput.svelte';
 	import PhotoPicker from '#lib/components/PhotoPicker.svelte';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
+	import { spaces } from '#lib/spaces.svelte.js';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate, formatMoney } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
@@ -81,8 +82,28 @@
 		load(id);
 	});
 
+	// In a group, others tick items too: look for their changes every few seconds. Any
+	// write of ours in the meantime is newer than the answer, so the answer is dropped.
+	let writes = 0;
+	$effect(() => {
+		if (!spaces.group) return;
+		const current = id;
+		const timer = setInterval(async () => {
+			if (document.hidden || busy || editing !== null || checkout !== null) return;
+			const before = writes;
+			try {
+				const fresh = await api.getShoppingList(current);
+				if (before === writes && !busy && editing === null && checkout === null) list = fresh;
+			} catch {
+				// The next look may work; a real problem shows on the next change.
+			}
+		}, 4000);
+		return () => clearInterval(timer);
+	});
+
 	/** Runs a write that returns the updated list, reporting failures in place. */
 	async function apply(write: () => Promise<ShoppingList>, done?: string) {
+		writes++;
 		busy = true;
 		error = null;
 		notice = null;

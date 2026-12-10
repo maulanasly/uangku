@@ -18,7 +18,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
     item_names::{ItemIdentity, identify, might_be_same, sizes_conflict},
     routes::items::purchased_names,
@@ -41,11 +41,11 @@ pub struct Matches {
 }
 
 impl Matches {
-    pub async fn load(pool: &SqlitePool, user_id: &str) -> AppResult<Self> {
+    pub async fn load(pool: &SqlitePool, space_id: &str) -> AppResult<Self> {
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT alias_name, product_name FROM product_aliases WHERE user_id = ?",
+            "SELECT alias_name, product_name FROM product_aliases WHERE space_id = ?",
         )
-        .bind(user_id)
+        .bind(space_id)
         .fetch_all(pool)
         .await?;
         Ok(Self {
@@ -138,12 +138,12 @@ fn ordered(a: String, b: String) -> (String, String) {
 
 async fn suggestions(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
 ) -> AppResult<Json<Vec<Suggestion>>> {
-    let matches = Matches::load(&state.pool, &user.id).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
     let separations: Vec<(String, String)> =
-        sqlx::query_as("SELECT name_a, name_b FROM product_separations WHERE user_id = ?")
-            .bind(&user.id)
+        sqlx::query_as("SELECT name_a, name_b FROM product_separations WHERE space_id = ?")
+            .bind(&space.id)
             .fetch_all(&state.pool)
             .await?;
     // Resolved through later merges, so an answer also covers the merged product.
@@ -153,7 +153,7 @@ async fn suggestions(
         .collect();
 
     let mut products: HashMap<String, (ItemIdentity, usize)> = HashMap::new();
-    for name in purchased_names(&state.pool, &user.id).await? {
+    for name in purchased_names(&state.pool, &space.id).await? {
         let product = matches.resolve(&name);
         products
             .entry(product.key.clone())
@@ -191,12 +191,12 @@ async fn suggestions(
 /// Both products, resolved; `404` unless the account has bought each of them.
 async fn pair(
     state: &AppState,
-    user_id: &str,
+    space_id: &str,
     matches: &Matches,
     a: &str,
     b: &str,
 ) -> AppResult<(ItemIdentity, ItemIdentity)> {
-    let bought: HashSet<String> = purchased_names(&state.pool, user_id)
+    let bought: HashSet<String> = purchased_names(&state.pool, space_id)
         .await?
         .iter()
         .map(|n| matches.resolve(n).key)
@@ -213,11 +213,11 @@ async fn pair(
 
 async fn merge(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Json(body): Json<MergeInput>,
 ) -> AppResult<Json<Merged>> {
-    let matches = Matches::load(&state.pool, &user.id).await?;
-    let (from, into) = pair(&state, &user.id, &matches, &body.name, &body.into).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
+    let (from, into) = pair(&state, &space.id, &matches, &body.name, &body.into).await?;
     let into_sizes = matches.sizes(&into);
     if matches
         .sizes(&from)
@@ -232,19 +232,19 @@ async fn merge(
     let mut tx = state.pool.begin().await?;
     // Names already folded into `from` follow it, so an alias never points at an alias.
     sqlx::query(
-        "UPDATE product_aliases SET product_name = ? WHERE user_id = ? AND product_name = ?",
+        "UPDATE product_aliases SET product_name = ? WHERE space_id = ? AND product_name = ?",
     )
     .bind(&into.display)
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&from.display)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO product_aliases (user_id, alias_name, product_name, created_at) \
+        "INSERT INTO product_aliases (space_id, alias_name, product_name, created_at) \
          VALUES (?, ?, ?, ?) \
-         ON CONFLICT (user_id, alias_name) DO UPDATE SET product_name = excluded.product_name",
+         ON CONFLICT (space_id, alias_name) DO UPDATE SET product_name = excluded.product_name",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&from.display)
     .bind(&into.display)
     .bind(now())
@@ -256,11 +256,11 @@ async fn merge(
 
 async fn unmerge(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(params): Query<UnmergeQuery>,
 ) -> AppResult<StatusCode> {
-    let result = sqlx::query("DELETE FROM product_aliases WHERE user_id = ? AND alias_name = ?")
-        .bind(&user.id)
+    let result = sqlx::query("DELETE FROM product_aliases WHERE space_id = ? AND alias_name = ?")
+        .bind(&space.id)
         .bind(&params.name)
         .execute(&state.pool)
         .await?;
@@ -272,17 +272,17 @@ async fn unmerge(
 
 async fn separate(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Json(body): Json<SeparateInput>,
 ) -> AppResult<StatusCode> {
-    let matches = Matches::load(&state.pool, &user.id).await?;
-    let (a, b) = pair(&state, &user.id, &matches, &body.name, &body.other).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
+    let (a, b) = pair(&state, &space.id, &matches, &body.name, &body.other).await?;
     let (a, b) = ordered(a.display, b.display);
     sqlx::query(
-        "INSERT INTO product_separations (user_id, name_a, name_b, created_at) \
+        "INSERT INTO product_separations (space_id, name_a, name_b, created_at) \
          VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&a)
     .bind(&b)
     .bind(now())

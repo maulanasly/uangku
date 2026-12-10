@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
 };
 
@@ -80,20 +80,20 @@ const SELECT: &str = "SELECT id, category_id, category_name, monthly_limit FROM 
                     PARTITION BY b.category_id ORDER BY b.effective_month DESC \
                 ) AS rn \
          FROM budgets b \
-         JOIN categories c ON c.user_id = b.user_id AND c.id = b.category_id \
-         WHERE b.user_id = ? AND b.effective_month <= ? AND c.kind = 'expense' \
+         JOIN categories c ON c.space_id = b.space_id AND c.id = b.category_id \
+         WHERE b.space_id = ? AND b.effective_month <= ? AND c.kind = 'expense' \
      ) \
      WHERE rn = 1 AND monthly_limit IS NOT NULL \
      ORDER BY category_name";
 
 async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(query): Query<BudgetQuery>,
 ) -> AppResult<Json<Vec<Budget>>> {
     let month = month_of(&query)?;
     let rows = sqlx::query_as::<_, Budget>(AssertSqlSafe(SELECT.to_string()))
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&month)
         .fetch_all(&state.pool)
         .await?;
@@ -101,10 +101,10 @@ async fn list(
 }
 
 /// Budgets cap spending, so only spending categories take one.
-async fn category_name(state: &AppState, user_id: &str, category_id: &str) -> AppResult<String> {
+async fn category_name(state: &AppState, space_id: &str, category_id: &str) -> AppResult<String> {
     let (name, kind): (String, String) =
-        sqlx::query_as("SELECT name, kind FROM categories WHERE user_id = ? AND id = ?")
-            .bind(user_id)
+        sqlx::query_as("SELECT name, kind FROM categories WHERE space_id = ? AND id = ?")
+            .bind(space_id)
             .bind(category_id)
             .fetch_optional(&state.pool)
             .await?
@@ -119,7 +119,7 @@ async fn category_name(state: &AppState, user_id: &str, category_id: &str) -> Ap
 
 async fn upsert(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(category_id): Path<String>,
     Query(query): Query<BudgetQuery>,
     Json(body): Json<BudgetInput>,
@@ -130,15 +130,15 @@ async fn upsert(
             "monthlyLimit must be a non-negative number",
         ));
     }
-    category_name(&state, &user.id, &category_id).await?;
+    category_name(&state, &space.id, &category_id).await?;
 
     sqlx::query(
-        "INSERT INTO budgets (user_id, id, category_id, effective_month, monthly_limit) \
+        "INSERT INTO budgets (space_id, id, category_id, effective_month, monthly_limit) \
          VALUES (?, ?, ?, ?, ?) \
-         ON CONFLICT (user_id, category_id, effective_month) \
+         ON CONFLICT (space_id, category_id, effective_month) \
          DO UPDATE SET monthly_limit = excluded.monthly_limit",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(Uuid::new_v4().to_string())
     .bind(&category_id)
     .bind(&month)
@@ -147,7 +147,7 @@ async fn upsert(
     .await?;
 
     let rows = sqlx::query_as::<_, Budget>(AssertSqlSafe(SELECT.to_string()))
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&month)
         .fetch_all(&state.pool)
         .await?;
@@ -161,16 +161,16 @@ async fn upsert(
 /// Stops the budget from `month` onward without touching earlier months.
 async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(category_id): Path<String>,
     Query(query): Query<BudgetQuery>,
 ) -> AppResult<StatusCode> {
     let month = month_of(&query)?;
-    category_name(&state, &user.id, &category_id).await?;
+    category_name(&state, &space.id, &category_id).await?;
 
     // Nothing in force for this month means nothing to remove.
     let in_force = sqlx::query_as::<_, Budget>(AssertSqlSafe(SELECT.to_string()))
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&month)
         .fetch_all(&state.pool)
         .await?
@@ -181,12 +181,12 @@ async fn remove(
     }
 
     sqlx::query(
-        "INSERT INTO budgets (user_id, id, category_id, effective_month, monthly_limit) \
+        "INSERT INTO budgets (space_id, id, category_id, effective_month, monthly_limit) \
          VALUES (?, ?, ?, ?, NULL) \
-         ON CONFLICT (user_id, category_id, effective_month) \
+         ON CONFLICT (space_id, category_id, effective_month) \
          DO UPDATE SET monthly_limit = NULL",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(Uuid::new_v4().to_string())
     .bind(&category_id)
     .bind(&month)

@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import '../app.css';
 	import { auth } from '#lib/auth.svelte.js';
+	import { spaces } from '#lib/spaces.svelte.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -14,7 +16,7 @@
 		{ href: '/transactions', label: 'Transactions', also: [] },
 		{ href: '/analytics', label: 'Analytics', also: ['/prices'] },
 		{ href: '/lists', label: 'Lists', also: [] },
-		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories'] }
+		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories', '/groups', '/join'] }
 	];
 	const current = (link: (typeof links)[number]) =>
 		[link.href, ...link.also].some((p) => path === p || path.startsWith(`${p}/`));
@@ -36,14 +38,31 @@
 
 	$effect(() => {
 		if (!isPublic && !auth.loading && auth.user === null) {
-			const next = `${page.url.pathname}${page.url.search}`;
+			const next = `${page.url.pathname}${page.url.search}${page.url.hash}`;
 			goto(`/login?next=${encodeURIComponent(next)}`, { replace: true });
 		}
 	});
 
 	$effect(() => {
-		if (isPublic && auth.user !== null) goto('/dashboard', { replace: true });
+		if (isPublic && auth.user !== null)
+			goto(page.url.searchParams.get('next') || '/dashboard', { replace: true });
 	});
+
+	// Groups belong to the account: load them on sign-in, forget them on sign-out.
+	const userId = $derived(auth.user?.id ?? null);
+	$effect(() => {
+		const id = userId;
+		const ready = !auth.loading;
+		untrack(() => {
+			if (id) spaces.load().catch(() => {});
+			else if (ready) spaces.clear();
+		});
+	});
+
+	function switchSpace(event: Event) {
+		spaces.select((event.currentTarget as HTMLSelectElement).value || null);
+		goto('/dashboard');
+	}
 
 	async function signOut() {
 		signingOut = true;
@@ -68,10 +87,25 @@
 	<div class="shell"><p class="muted">Checking your session…</p></div>
 {:else if auth.user === null}
 	<div class="shell"><p class="muted">Taking you to sign in…</p></div>
+{:else if !spaces.loaded}
+	<div class="shell"><p class="muted">Loading your records…</p></div>
 {:else}
 	<div class="shell">
 		<header>
 			<a class="brand" href="/dashboard">Uangku</a>
+			{#if spaces.groups.length > 0}
+				<select
+					class="space"
+					aria-label="Working in"
+					value={spaces.currentId ?? ''}
+					onchange={switchSpace}
+				>
+					<option value="">Personal</option>
+					{#each spaces.groups as group (group.id)}
+						<option value={group.id}>{group.name}</option>
+					{/each}
+				</select>
+			{/if}
 			<nav aria-label="Main">
 				{#each links as link (link.href)}
 					<a href={link.href} aria-current={current(link) ? 'page' : undefined}>
@@ -81,7 +115,10 @@
 			</nav>
 		</header>
 		<main>
-			{@render children()}
+			<!-- A page belongs to one space: switching starts it afresh. -->
+			{#key spaces.currentId}
+				{@render children()}
+			{/key}
 		</main>
 		<footer>
 			<span class="muted">Signed in as {auth.user.email}</span>
@@ -125,6 +162,11 @@
 		font-size: 1.25rem;
 		color: var(--text);
 		text-decoration: none;
+	}
+
+	.space {
+		max-width: 12rem;
+		font-weight: 600;
 	}
 
 	nav {
