@@ -325,6 +325,37 @@ describe('uangku web', () => {
 		assert.match(await flow.textContent(), /Received\s*Rp5K/);
 	});
 
+	it('joins one product printed two ways, remembers the answer, and undoes it', async () => {
+		for (const name of ['POP MIE PD.DWR AYM75', 'POP MIE PEDAS DOWER AYAM 75G']) {
+			await addTransaction({
+				merchant: 'Indomaret',
+				category: 'cat_food',
+				items: [{ name, total: 5200 }]
+			});
+		}
+		await visit('/prices');
+		const row = (name) => page.locator('.row', { hasText: name });
+		await row('Pop Mie Pd Dwr Ayam 75 g').waitFor();
+		await page.getByRole('button', { name: /is the same as/ }).click();
+		await page.getByText('Same product?').waitFor({ state: 'detached' });
+		// Bought equally often, so the fuller name is kept.
+		await row('Pop Mie Pedas Dower Ayam 75 g').filter({ hasText: 'Bought 2 times' }).waitFor();
+
+		await page.locator('.row', { hasText: 'Pop Mie' }).click();
+		await page.getByRole('button', { name: /Separate Pop Mie .* again/ }).click();
+		await page.getByRole('button', { name: /Separate/ }).waitFor({ state: 'detached' });
+
+		// By hand, from the item page.
+		const other = await page.locator('select option', { hasText: 'Pop Mie' }).textContent();
+		await page.getByLabel('This is the same product as').selectOption(other);
+		await page.getByRole('button', { name: 'Join their prices' }).click();
+		await page.getByRole('heading', { name: other, level: 1 }).waitFor();
+		await page.getByText(/^Includes Pop Mie/).waitFor();
+		await visit('/prices');
+		await row('Bought 2 times').filter({ hasText: 'Pop Mie' }).waitFor();
+		assert.equal(await page.getByText('Same product?').count(), 0);
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();

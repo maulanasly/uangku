@@ -445,6 +445,69 @@ pub fn identify(raw: &str) -> ItemIdentity {
     }
 }
 
+/// Whether two known sizes cannot be the same product. Unknown sizes never conflict;
+/// an unknown unit compares by number.
+pub fn sizes_conflict(a: Option<&Size>, b: Option<&Size>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let amounts_differ =
+        (a.amount * f64::from(a.pack) - b.amount * f64::from(b.pack)).abs() > 0.001;
+    let units_differ = matches!((a.unit, b.unit), (Some(x), Some(y)) if x != y);
+    amounts_differ || units_differ
+}
+
+/// `dwr` for `dower`, `kju` for `keju`: same first letter, the rest in order.
+fn abbreviates(short: &str, long: &str) -> bool {
+    if short.len() < 2 || short.len() >= long.len() || !short.chars().all(char::is_alphabetic) {
+        return false;
+    }
+    if short.chars().next() != long.chars().next() {
+        return false;
+    }
+    let mut rest = long.chars();
+    short.chars().all(|c| rest.any(|l| l == c))
+}
+
+fn words_match(a: &str, b: &str) -> bool {
+    a == b
+        || abbreviates(a, b)
+        || abbreviates(b, a)
+        || (a.len().min(b.len()) >= 5
+            && a.chars().chain(b.chars()).all(char::is_alphabetic)
+            && edit_distance(a, b) == 1)
+}
+
+/// Whether two products look like one printed two ways. Only ever a suggestion: every
+/// word of the shorter name must match, starting with the first, with at most one word
+/// left over, so `Singles Keju` and `Singles Hot` are never offered as one.
+pub fn might_be_same(a: &ItemIdentity, b: &ItemIdentity) -> bool {
+    if a.key == b.key || sizes_conflict(a.size.as_ref(), b.size.as_ref()) {
+        return false;
+    }
+    let words = |i: &ItemIdentity| -> Vec<String> {
+        let name = i.key.split('|').next().unwrap_or_default();
+        name.split_whitespace().map(str::to_string).collect()
+    };
+    let (mut short, mut long) = (words(a), words(b));
+    if short.len() > long.len() {
+        std::mem::swap(&mut short, &mut long);
+    }
+    if short.len() < 2 || long.len() - short.len() > 1 || !words_match(&short[0], &long[0]) {
+        return false;
+    }
+    short.iter().all(|word| {
+        // Each word can be used once.
+        match long.iter().position(|other| words_match(word, other)) {
+            Some(at) => {
+                long.remove(at);
+                true
+            }
+            None => false,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +627,26 @@ mod tests {
         );
         assert_eq!(identify("KANZLERRR SOSIS").brand, None);
         assert_eq!(edit_distance("INDIMARET", "INDOMARET"), 1);
+    }
+
+    #[test]
+    fn suggests_only_names_that_agree_word_for_word() {
+        let same = |a: &str, b: &str| might_be_same(&identify(a), &identify(b));
+        assert!(same(
+            "POP MIE PD DWR AYAM 75G",
+            "POP MIE PEDAS DOWER AYAM 75G"
+        ));
+        assert!(same("MO BKR CHOCO MUFFIN", "MO BAKERY CHOCO MUFFIN"));
+        assert!(
+            same("TEH PUCUK HARUM", "TEH PUCUK HARUM 350ML"),
+            "one size unknown"
+        );
+        // Different variants, sizes, or products are never offered.
+        assert!(!same("KNZLER SNGLES KJU 65", "KNZLER SNGLES HOT 65"));
+        assert!(!same("LE MINERALE 600ML", "LE MINERALE 1500ML"));
+        assert!(!same("POP MIE AYAM 75G", "POP MIE PD.DWR AYM75"));
+        assert!(!same("MO BKR CHOCO MUFFIN", "MO BKR CHOCOLATE DNT"));
+        // Already one product: nothing to ask.
+        assert!(!same("LE MINERALE 600ML", "Le Minerale 0,6L"));
     }
 }

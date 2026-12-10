@@ -4,6 +4,7 @@ mod budgets;
 mod categories;
 mod health;
 mod items;
+mod products;
 mod receipts;
 mod shopping_lists;
 mod transactions;
@@ -26,6 +27,7 @@ pub fn router() -> Router<AppState> {
                 .merge(shopping_lists::router())
                 .merge(budgets::router())
                 .merge(analytics::router())
-                .merge(items::router()),
+                .merge(items::router())
+                .merge(products::router()),
         )
 }

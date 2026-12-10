@@ -1,6 +1,6 @@
 # ADR-0009: Item Identity for Price Trends (Web Only)
 
-- **Status:** Accepted (Phase 1); Phase 2 planned
+- **Status:** Accepted (Phases 1 and 2)
 - **Date:** 2026-12-10
 
 ## Context
@@ -36,9 +36,19 @@ Phase 1, rules only, no schema change:
 - Shops compare by chain (`receipt_enrich::shop_name`, also one edit away for names of
   six letters or more), computed when read; saved transactions are not rewritten.
 
-Phase 2 (planned): `products` and `product_aliases` tables, matching on save (alias, then
-the till's item code, then the Phase 1 key, then a close match offered only as a
-suggestion), and "Same product?" confirmations that create per-account aliases.
+Phase 2, per-account answers (`crates/api/src/routes/products.rs`, migration 0005):
+
+- `product_aliases` records "same product" and `product_separations` records "not the
+  same". Both hold readable names and apply when prices are read, so an answer covers
+  past purchases at once, is undoable, and never rewrites a saved transaction. The
+  original plan linked every saved line to a `products` row; that stored more, needed a
+  backfill, and made undo harder, so it was dropped.
+- Likely pairs are suggested, never applied: every word of the shorter name must match
+  (exactly, as an abbreviation, or one edit away), at most one word is left over, and
+  sizes must not conflict. Any two products can also be joined by hand on the item page.
+- Different known sizes cannot be joined: their prices are not one trend.
+- Not done: matching by the till's item code, which the parser reads but nothing saves.
+
 Phase 3: monthly median price per product and chain, and a personal basket index.
 Phase 4: local-model name suggestions, confirmed by the owner.
 
@@ -48,5 +58,5 @@ Phase 4: local-model name suggestions, confirmed by the owner.
   the printed name. The port is WEB-056 in `docs/web-backlog.md`.
 - New brands and abbreviations go in the tables in `item_names.rs` with a test. Add an
   abbreviation only when it means one word on every receipt.
-- A key change regroups history automatically, since nothing is stored. Phase 2 will
-  store the product on each line, after which key changes need a migration.
+- A key change regroups history automatically, since keys are never stored. Answers hold
+  readable names and derive their keys when read, so they normally survive it too.

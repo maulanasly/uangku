@@ -139,6 +139,9 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | POST | `/api/shopping-lists/{id}/checkout` | `{itemIds, transaction}`: saves the transaction, removes those items, and completes the list when it is empty, in one database transaction. `409` if an item is gone |
 | GET | `/api/analytics/top-items?from&to` | Top 5 items by spending per category, categories ranked by itemised spending. Items are grouped by name, ignoring case and spacing; income is left out |
 | GET | `/api/prices?search=` | Products bought, most recently bought first, grouped by product identity (ADR-0009: brand, words, size) with the latest unit price, price per 100 ml/g, and shop. Search matches readable and printed names |
+| GET | `/api/products/suggestions` | Up to 20 pairs `{name, into}` that look like one product, most bought first; never applied without an answer |
+| POST, DELETE | `/api/products/merge` | `POST {name, into}` folds one product into another for this account only; `422` for different sizes, `404` unless both were bought. `DELETE ?name=` undoes it |
+| POST | `/api/products/separate` | `{name, other}`: not the same, so stop suggesting the pair |
 | GET | `/api/prices/history?name=` | Every purchase of one item (oldest first) with an effective unit price (total / quantity when none was recorded), latest/average/min/max, and a per-merchant comparison, cheapest latest price first, by chain. Each point carries the printed name, shop, promotion flag, and price per 100 ml/g; promotions stay out of the stats. `404` for an unknown item |
 | GET | `/api/budgets?month=YYYY-MM` | Version in force for that month (default: current UTC month), with category name |
 | PUT, DELETE | `/api/budgets/{category_id}?month=YYYY-MM` | Versioned write: the limit applies from that month onward; `DELETE` writes a tombstone so later months have no budget and earlier months are unchanged. Income categories are refused (`422`) and never listed |
