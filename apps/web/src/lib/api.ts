@@ -3,6 +3,7 @@ import type {
 	CategoryTopItems,
 	PriceHistory,
 	PriceSummary,
+	PriceTrends,
 	ProductSuggestion,
 	CheckoutResult,
 	ShoppingItemInput,
@@ -181,6 +182,9 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 			request<PriceSummary[]>('GET', `/api/prices${buildQuery({ search })}`),
 		priceHistory: (name: string) =>
 			request<PriceHistory>('GET', `/api/prices/history${buildQuery({ name })}`),
+		/** `to` is the last day compared, in local time. */
+		priceTrends: (months: 3 | 6, to: string) =>
+			request<PriceTrends>('GET', `/api/prices/trends${buildQuery({ months, to })}`),
 		productSuggestions: () => request<ProductSuggestion[]>('GET', '/api/products/suggestions'),
 		mergeProduct: (name: string, into: string) =>
 			request<{ name: string }>('POST', '/api/products/merge', { name, into }),

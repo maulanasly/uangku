@@ -59,7 +59,7 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/analytics/spending", get(spending))
 }
 
-fn parse(value: &str, field: &str) -> AppResult<DateTime<Utc>> {
+pub(crate) fn parse(value: &str, field: &str) -> AppResult<DateTime<Utc>> {
     let naive = NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::validation(format!("{field} must be a YYYY-MM-DD date")))?;
     Ok(naive

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
+	import PriceTrends from '#lib/components/PriceTrends.svelte';
 	import { currency } from '#lib/currency.svelte.js';
 	import {
 		axisLabel,
@@ -246,6 +247,8 @@
 		</section>
 	{/if}
 {/if}
+
+<PriceTrends />
 
 <style>
 	.hint {

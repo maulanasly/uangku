@@ -5,7 +5,7 @@
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
-	import { chartGeometry, priceHref } from '#lib/prices.js';
+	import { chartGeometry, describeChange, priceHref } from '#lib/prices.js';
 	import { formatQuantity } from '#lib/shopping.js';
 	import type { PriceHistory, PriceSummary } from '#lib/types.js';
 
@@ -26,6 +26,13 @@
 	const chart = $derived(
 		history ? chartGeometry(history.points, history.average, WIDTH, HEIGHT) : null
 	);
+	let chosenShop = $state<string | null>(null);
+	// The shop whose line stands out; the one bought from most until another is chosen.
+	const shop = $derived(
+		chart?.lines.some((l) => l.shop === chosenShop) ? chosenShop : (chart?.lines[0]?.shop ?? null)
+	);
+	const recent = $derived(history?.threeMonths.find((c) => c.shop === shop) ?? null);
+	const longer = $derived(history?.sixMonths.find((c) => c.shop === shop) ?? null);
 	const newestFirst = $derived(history ? [...history.points].reverse() : []);
 	const promoCount = $derived(history?.points.filter((p) => p.promo).length ?? 0);
 	const regularCount = $derived((history?.points.length ?? 0) - promoCount);
@@ -35,6 +42,7 @@
 		error = null;
 		history = null;
 		sameAs = '';
+		chosenShop = null;
 		matchError = null;
 		if (!current.trim()) {
 			error = 'No item was chosen';
@@ -150,6 +158,32 @@
 	{#if chart && history.points.length > 1}
 		<section class="card" aria-labelledby="chart-title">
 			<h2 id="chart-title">How has the price changed?</h2>
+			{#if chart.lines.length > 1}
+				<div class="shops" role="group" aria-label="Shop to highlight">
+					{#each chart.lines as line (line.shop)}
+						<button
+							class:selected={line.shop === shop}
+							aria-pressed={line.shop === shop}
+							onclick={() => (chosenShop = line.shop)}>{line.shop}</button
+						>
+					{/each}
+				</div>
+			{/if}
+			<p class="muted changes money">
+				{#if recent || longer}
+					{shop}:
+					{#if recent}
+						{describeChange(recent.change)} over the last 3 months against the 3 before ({money(
+							recent.before
+						)} to {money(recent.now)}){longer ? '; ' : '.'}
+					{/if}
+					{#if longer}
+						{describeChange(longer.change)} over the last 6 against the 6 before.
+					{/if}
+				{:else}
+					{shop}: not bought often enough to compare one quarter with the one before.
+				{/if}
+			</p>
 			<div class="chart">
 				<div class="axis money" aria-hidden="true">
 					<span>{money(chart.top)}</span>
@@ -159,12 +193,19 @@
 					<!-- Lines stretch with the box; dots are HTML so they stay round at any width. -->
 					<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none">
 						<line class="average" x1="0" x2={WIDTH} y1={chart.averageY} y2={chart.averageY} />
-						<polyline class="line" points={chart.line} />
+						<!-- The highlighted shop is drawn last, on top. -->
+						{#each chart.lines.filter((l) => l.shop !== shop) as line (line.shop)}
+							<polyline class="line other" points={line.points} />
+						{/each}
+						{#each chart.lines.filter((l) => l.shop === shop) as line (line.shop)}
+							<polyline class="line" points={line.points} />
+						{/each}
 					</svg>
 					{#each chart.dots as dot, i (i)}
 						<span
 							class="dot"
 							class:promo={dot.promo}
+							class:other={dot.merchant !== shop}
 							style:left={`${(dot.x / WIDTH) * 100}%`}
 							style:top={`${(dot.y / HEIGHT) * 100}%`}
 							title={`${formatDate(dot.date)}, ${dot.merchant}: ${money(dot.price)}${dot.promo ? ' (promotion)' : ''}`}
@@ -173,7 +214,11 @@
 				</div>
 			</div>
 			<p class="legend muted">
-				<span class="key line-key" aria-hidden="true"></span> Price paid per unit
+				<span class="key line-key" aria-hidden="true"></span>
+				{chart.lines.length > 1 ? shop : 'Price paid per unit'}
+				{#if chart.lines.length > 1}
+					<span class="key other-key" aria-hidden="true"></span> Other shops
+				{/if}
 				<span class="key average-key" aria-hidden="true"></span> Average of regular prices
 				{#if promoCount > 0}
 					<span class="promo-key" aria-hidden="true"></span> Promotion
@@ -186,7 +231,7 @@
 					<thead><tr><th scope="col">Date</th><th scope="col">Shop</th><th scope="col">Price</th></tr></thead>
 					<tbody>
 						{#each history.points as p, i (p.transactionId + i)}
-							<tr><td>{formatDate(p.date)}</td><td>{p.shop}</td><td>{money(p.effectiveUnitPrice)}</td></tr>
+							<tr><td>{formatDate(p.date)}</td><td>{p.shop}</td><td>{money(p.effectiveUnitPrice)}{p.promo ? ' (promotion)' : ''}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -421,11 +466,27 @@
 		background: var(--action);
 	}
 
+	.line.other {
+		stroke: var(--muted);
+		stroke-width: 1;
+	}
+
+	.dot.other {
+		width: 7px;
+		height: 7px;
+		margin: -3.5px 0 0 -3.5px;
+		background: var(--muted);
+	}
+
 	/* Promotions: hollow, so the regular price trend reads first. */
 	.dot.promo,
 	.promo-key {
 		background: var(--surface);
 		border: 2px solid var(--action);
+	}
+
+	.dot.promo.other {
+		border-color: var(--muted);
 	}
 
 	.promo-key {
@@ -461,6 +522,31 @@
 
 	.line-key {
 		border-top: 2px solid var(--action);
+	}
+
+	.other-key {
+		border-top: 1px solid var(--muted);
+	}
+
+	.shops {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+
+	.shops button {
+		border-radius: var(--radius-chip);
+	}
+
+	.shops button.selected {
+		background: var(--selected);
+		border-color: var(--action);
+		font-weight: 600;
+	}
+
+	.changes {
+		margin: 0.5rem 0 0.75rem;
+		font-size: 0.9rem;
 	}
 
 	.average-key {

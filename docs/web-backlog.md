@@ -58,6 +58,7 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | WEB-043 | P1 | Analytics breakdowns | Trend and category views; top items per category | Done ("What do I buy most?" on Analytics) |
 | WEB-044 | P2 | Price history | Item history and detail views | Done (`/prices`, with a per-merchant comparison) |
 | WEB-045 | P1 | Product matching | Abbreviated and misspelled receipt names group as one product; prices compare per 100 ml or 100 g; promotions are flagged; shops compare by chain; confirmed matches are remembered per account | Done (rules and per-account confirmations, ADR-0009) |
+| WEB-046 | P1 | Price trends | Same-shop price changes, items that went up or down, and a personal basket figure | Done (Analytics and item pages, ADR-0009) |
 | WEB-056 | P2 | Port item identity to Flutter | `lib/` groups items with the same rules and dictionaries as `crates/api/src/item_names.rs`, with the same unit cases | Open (deferred by the owner, ADR-0009) |
 
 ## Receipt workflow
