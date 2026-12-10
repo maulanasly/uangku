@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { amountNote, followsItemsInitially } from '#lib/amount.js';
+	import { untrack } from 'svelte';
+	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
-	import { fromDateInput, toDateInput } from '#lib/format.js';
+	import { formatDate, fromDateInput, toDateInput } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
 	import MoneyInput from './MoneyInput.svelte';
 	import type { Snippet } from 'svelte';
@@ -43,17 +45,19 @@
 		quantity: number | null;
 		unitPrice: number | null;
 		total: number | null;
+		discount: number | null;
 	}
 
 	let nextKey = 0;
 	const toDraft = (
-		item?: Partial<{ name: string; quantity: number; unitPrice: number | null; total: number }>
+		item?: Partial<{ name: string; quantity: number; unitPrice: number | null; total: number; discount: number }>
 	): ItemDraft => ({
 		key: nextKey++,
 		name: item?.name ?? '',
 		quantity: item?.quantity ?? 1,
 		unitPrice: item?.unitPrice ?? null,
-		total: item?.total ?? null
+		total: item?.total ?? null,
+		discount: item?.discount || null
 	});
 
 	// The parent keys this form per transaction, so reading `initial` once is intended.
@@ -69,6 +73,8 @@
 	let manualAmount = $state<number | null>(initial?.amount ?? null);
 	/* svelte-ignore state_referenced_locally */
 	let items = $state<ItemDraft[]>((initial?.items ?? []).map(toDraft));
+	/* svelte-ignore state_referenced_locally */
+	let showDiscounts = $state((initial?.items ?? []).some((i) => i.discount > 0));
 	let localError = $state<string | null>(null);
 
 	const groups = $derived([
@@ -79,7 +85,7 @@
 	const isIncome = $derived(categories.find((c) => c.id === category)?.kind === 'income');
 
 	const round = (value: number) => Math.round(value * 100) / 100;
-	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0), 0)));
+	const itemsTotal = $derived(round(items.reduce((sum, i) => sum + (i.total ?? 0) - (i.discount ?? 0), 0)));
 	// Like the Flutter app, a new entry's amount is the sum of its items. A saved or
 	// scanned total that differs (discount, tax, unlisted items) is kept, never
 	// silently replaced by the item sum.
@@ -88,7 +94,7 @@
 		followsItemsInitially(
 			deriveAmountFromItems,
 			initial?.amount,
-			round((initial?.items ?? []).reduce((sum, i) => sum + i.total, 0)),
+			round((initial?.items ?? []).reduce((sum, i) => sum + i.total - i.discount, 0)),
 			initial?.items.length ?? 0
 		)
 	);
@@ -113,8 +119,51 @@
 		}
 	}
 
-	function submit(event: SubmitEvent) {
+	// A new entry is checked against what is already saved, so a receipt scanned or
+	// typed twice is not counted twice. It only ever warns.
+	/* svelte-ignore state_referenced_locally */
+	const isNew = !initial || initial.id === 'draft';
+	let form: HTMLFormElement;
+	let similar = $state<Transaction[]>([]);
+	let checking = $state(false);
+	let accepted = '';
+	const entry = $derived(`${date}|${amount}`);
+
+	/** Whether to hold a save: a likely copy exists, or the entry changed meanwhile. */
+	async function findSimilar() {
+		const asked = entry;
+		if (!isNew || !amount || asked === accepted) return false;
+		let found: Transaction[] = [];
+		try {
+			found = await api.similarTransactions(fromDateInput(date), amount);
+		} catch {
+			// The check is a courtesy; failing it must not stop a save.
+		}
+		if (asked !== entry) return true;
+		similar = found;
+		return found.length > 0;
+	}
+
+	function saveAnyway() {
+		accepted = entry;
+		similar = [];
+		form.requestSubmit();
+	}
+
+	$effect(() => {
+		// An answer about one date and amount says nothing about another.
+		void entry;
+		untrack(() => (similar = []));
+	});
+
+	$effect(() => {
+		// A scanned draft arrives complete, so say so before it is checked line by line.
+		if (initial) untrack(() => void findSimilar());
+	});
+
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		if (checking) return;
 		localError = null;
 
 		if (!category) {
@@ -135,11 +184,20 @@
 				localError = `${which} needs a total of zero or more.`;
 				return;
 			}
+			if ((item.discount ?? 0) > item.total) {
+				localError = `The discount on ${which} is more than its total.`;
+				return;
+			}
 		}
 		if (amount === null || !Number.isFinite(amount) || amount < 0) {
 			localError = 'Enter an amount of zero or more, or add items.';
 			return;
 		}
+
+		checking = true;
+		const blocked = await findSimilar();
+		checking = false;
+		if (blocked) return;
 
 		onsubmit({
 			date: fromDateInput(date),
@@ -152,13 +210,14 @@
 				name: i.name.trim(),
 				quantity: i.quantity ?? 1,
 				unitPrice: i.unitPrice,
-				total: i.total ?? 0
+				total: i.total ?? 0,
+				discount: i.discount ?? 0
 			}))
 		});
 	}
 </script>
 
-<form class="card" onsubmit={submit}>
+<form class="card" onsubmit={submit} bind:this={form}>
 	<div class="grid">
 		<label>
 			Category
@@ -206,7 +265,7 @@
 	<fieldset>
 		<legend>Items (optional)</legend>
 		{#each items as item, index (item.key)}
-			<div class="item">
+			<div class="item" class:discounted={showDiscounts}>
 				<label class="name">
 					Item {index + 1}
 					<input bind:value={item.name} placeholder="e.g. Milk 1L" />
@@ -229,6 +288,12 @@
 					Total
 					<MoneyInput bind:value={item.total} />
 				</label>
+				{#if showDiscounts}
+					<label>
+						Discount
+						<MoneyInput bind:value={item.discount} />
+					</label>
+				{/if}
 				<button
 					type="button"
 					class="remove"
@@ -239,9 +304,12 @@
 				</button>
 			</div>
 		{/each}
-		<button type="button" class="add" onclick={() => (items = [...items, toDraft()])}>
-			Add item
-		</button>
+		<div class="adders">
+			<button type="button" onclick={() => (items = [...items, toDraft()])}>Add item</button>
+			{#if items.length > 0 && !showDiscounts}
+				<button type="button" onclick={() => (showDiscounts = true)}>Add discounts</button>
+			{/if}
+		</div>
 	</fieldset>
 
 	{#if localError || error}
@@ -250,9 +318,24 @@
 
 	{@render beforeActions?.()}
 
+	{#if similar.length > 0}
+		<div class="similar" role="alert">
+			<p><strong>You may already have this one.</strong> Same amount on the same day:</p>
+			<ul>
+				{#each similar as t (t.id)}
+					<li>
+						<a href={`/transactions/${encodeURIComponent(t.id)}`}>{t.merchant || 'No merchant'}</a>,
+						<span class="money">{formatExact(t.amount, currency.symbol)}</span>, {formatDate(t.date)}
+					</li>
+				{/each}
+			</ul>
+			<button type="button" onclick={saveAnyway} disabled={submitting}>It is different, save it</button>
+		</div>
+	{/if}
+
 	<div class="actions">
 		<button type="button" onclick={oncancel} disabled={submitting}>Cancel</button>
-		<button type="submit" class="primary" disabled={submitting}>
+		<button type="submit" class="primary" disabled={submitting || checking}>
 			{submitting ? 'Saving…' : 'Save transaction'}
 		</button>
 	</div>
@@ -332,8 +415,34 @@
 		align-items: end;
 	}
 
+	.item.discounted {
+		grid-template-columns: 3fr 1fr 1.3fr 1.3fr 1.3fr auto;
+	}
+
+	.adders {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.similar {
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--action);
+		border-radius: var(--radius-input);
+	}
+
+	.similar p {
+		margin: 0;
+	}
+
+	.similar ul {
+		margin: 0.35rem 0 0.6rem;
+		padding-left: 1.25rem;
+	}
+
 	@container (max-width: 560px) {
-		.item {
+		.item,
+		.item.discounted {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 			padding-bottom: 0.75rem;
 			border-bottom: 1px solid var(--border);
@@ -345,9 +454,6 @@
 		}
 	}
 
-	.add {
-		justify-self: start;
-	}
 
 	.actions {
 		display: flex;

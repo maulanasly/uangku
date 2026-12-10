@@ -51,9 +51,13 @@ pub(super) struct LineRow {
     pub(super) quantity: f64,
     pub(super) unit_price: Option<f64>,
     pub(super) weight: Option<f64>,
+    /// What the line cost after its own discount.
     pub(super) total: f64,
+    /// It had a discount, so it is not a regular price.
+    pub(super) discounted: bool,
 }
 
+/// A discounted line has no unit price here, so its price is what was paid per unit.
 /// Spending line items, newest first, optionally limited to a date range.
 pub(super) async fn lines(
     state: &AppState,
@@ -64,7 +68,9 @@ pub(super) async fn lines(
     Ok(sqlx::query_as::<_, LineRow>(
         "SELECT t.id AS transaction_id, t.date, t.merchant, t.category, \
          COALESCE(c.name, t.category) AS category_name, \
-         i.name, i.quantity, i.unit_price, i.weight, i.total \
+         i.name, i.quantity, \
+         CASE WHEN i.discount > 0 THEN NULL ELSE i.unit_price END AS unit_price, \
+         i.weight, i.total - i.discount AS total, i.discount > 0 AS discounted \
          FROM transaction_items i \
          JOIN transactions t ON t.user_id = i.user_id AND t.id = i.transaction_id \
          LEFT JOIN categories c ON c.user_id = t.user_id AND c.id = t.category \
@@ -83,7 +89,7 @@ pub(crate) async fn purchased_names(pool: &SqlitePool, user_id: &str) -> AppResu
     Ok(sqlx::query_scalar(
         "SELECT i.name FROM transaction_items i \
          JOIN transactions t ON t.user_id = i.user_id AND t.id = i.transaction_id \
-         WHERE i.user_id = ? AND t.type = 'expense' AND i.total > 0",
+         WHERE i.user_id = ? AND t.type = 'expense' AND i.total > i.discount",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -290,7 +296,8 @@ async fn price_list(
     // Products whose newest purchase so far was a promotion.
     let mut promo_only: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in priced(rows) {
-        let identity = matches.resolve(&row.name);
+        let mut identity = matches.resolve(&row.name);
+        identity.promo |= row.discounted;
         if search.is_empty()
             || identify(&row.name).display.to_lowercase().contains(&search)
             || identity.display.to_lowercase().contains(&search)
@@ -380,7 +387,7 @@ fn build_history(mut rows: Vec<LineRow>, matches: &Matches) -> Option<PriceHisto
                 date: r.date.clone(),
                 shop: shop_name(&r.merchant),
                 merchant: r.merchant.clone(),
-                promo: identify(&r.name).promo,
+                promo: r.discounted || identify(&r.name).promo,
                 per_hundred: identity.per_hundred(price).map(|(p, _)| p),
                 printed_as: printed,
                 quantity: r.quantity,
@@ -490,6 +497,7 @@ mod tests {
             unit_price: unit,
             weight: None,
             total,
+            discounted: false,
         }
     }
 

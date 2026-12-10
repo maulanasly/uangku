@@ -130,7 +130,9 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | GET, POST | `/api/categories` | Each category has a `kind`: `expense` (default) or `income`. The seeded Salary is income |
 | PATCH, DELETE | `/api/categories/{id}` | `PATCH {name?, icon?, kind?}`; changing `kind` moves its transactions to that type. Delete returns `409` while transactions or budgets reference it |
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |
-| POST | `/api/transactions` | Parent and `items` are written atomically. `type` is optional and follows the category; a conflicting `type` is `422`. Optional `scanId` and `scanVerified` link a captured receipt scan |
+| GET | `/api/transactions/summary?utc_offset=` | `count`, `spent`, `received`, and the same per month, over every transaction matching the list's `search`, `category`, and `type`. `utc_offset` is minutes ahead of UTC |
+| GET | `/api/transactions/similar?date&amount` | Same amount within 12 hours: likely the same purchase, whatever the shop is called |
+| POST | `/api/transactions` | Parent and `items` are written atomically. An item's `discount` comes off its `total`. `type` is optional and follows the category; a conflicting `type` is `422`. Optional `scanId` and `scanVerified` link a captured receipt scan |
 | GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
 | GET, POST | `/api/shopping-lists` | List summaries (open first, newest first) with `itemCount`, `checkedCount`, `estimatedTotal`; `POST {name, items?}` |
 | GET, PATCH, DELETE | `/api/shopping-lists/{id}` | Detail with items in order; `PATCH {name?, completed?}`; delete cascades to items |

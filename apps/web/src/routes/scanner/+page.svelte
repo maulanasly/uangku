@@ -5,9 +5,11 @@
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatExact } from '#lib/money.js';
+	import { purchasedLines } from '#lib/shopping.js';
 	import type {
 		Category,
 		ReceiptDraft,
+		ReceiptItem,
 		ReceiptParseResult,
 		Transaction,
 		TransactionInput
@@ -82,11 +84,18 @@
 		}
 	}
 
+	/** A discount row misread as larger than its line is ignored. */
+	function discountOf(item: ReceiptItem): number {
+		const discount = item.discountAmount ?? 0;
+		return discount > 0 && discount <= item.total ? discount : 0;
+	}
+
 	/** Shapes a parsed receipt into the transaction form's initial state. */
 	function toDraft(receipt: ReceiptDraft): Transaction {
 		const category =
 			categories.find((c) => c.id === 'cat_food')?.id ?? categories[0]?.id ?? '';
-		const itemSum = receipt.items.reduce((sum, item) => sum + item.total, 0);
+		const items = purchasedLines(receipt.items);
+		const itemSum = items.reduce((sum, item) => sum + item.total - discountOf(item), 0);
 		return {
 			id: 'draft',
 			date: receipt.date ?? new Date().toISOString(),
@@ -96,7 +105,7 @@
 			note: '',
 			receiptImagePath: null,
 			type: 'expense',
-			items: receipt.items.map((item, index) => ({
+			items: items.map((item, index) => ({
 				id: `draft-${index}`,
 				transactionId: 'draft',
 				name: item.name,
@@ -104,11 +113,15 @@
 				unitPrice: item.unitPrice,
 				weight: item.weight,
 				total: item.total,
+				discount: discountOf(item),
 				position: index
 			}))
 		};
 	}
 
+	const cancelled = $derived(
+		result ? result.receipt.items.length - purchasedLines(result.receipt.items).length : 0
+	);
 	const draft = $derived(result ? toDraft(result.receipt) : null);
 
 	async function save(input: TransactionInput) {
@@ -186,6 +199,17 @@
 					{#if result.receipt.storeAddress}· {result.receipt.storeAddress}{/if}
 				</p>
 
+				{#if result.previousTransactionId}
+					<p class="warning" role="status">
+						You scanned this photo before.
+						<a href={`/transactions/${encodeURIComponent(result.previousTransactionId)}`}
+							>See the transaction it was saved as</a
+						>.
+					</p>
+				{/if}
+				{#if cancelled > 0}
+					<p class="muted">Items cancelled on the receipt are left out below.</p>
+				{/if}
 				{#if result.receipt.reconciliationWarning}
 					<p class="warning" role="status">{result.receipt.reconciliationWarning}</p>
 				{/if}

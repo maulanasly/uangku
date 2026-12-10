@@ -42,7 +42,9 @@ pub struct TransactionItem {
     pub quantity: f64,
     pub unit_price: Option<f64>,
     pub weight: Option<f64>,
+    /// The printed line total, before `discount`.
     pub total: f64,
+    pub discount: f64,
     pub position: i64,
 }
 
@@ -70,6 +72,9 @@ pub struct ItemInput {
     pub unit_price: Option<f64>,
     pub weight: Option<f64>,
     pub total: f64,
+    /// Taken off this line; it cost `total - discount`.
+    #[serde(default)]
+    pub discount: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +134,8 @@ fn one() -> f64 {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/transactions", get(list).post(create))
+        .route("/transactions/summary", get(summary))
+        .route("/transactions/similar", get(similar))
         .route("/transactions/{id}", get(show).patch(update).delete(remove))
 }
 
@@ -180,6 +187,12 @@ fn validate(mut v: Valid) -> AppResult<Valid> {
             ));
         }
         money(item.total, "item total")?;
+        money(item.discount, "item discount")?;
+        if item.discount > item.total {
+            return Err(AppError::validation(
+                "item discount must not be more than its total",
+            ));
+        }
         if let Some(price) = item.unit_price {
             money(price, "item unitPrice")?;
         }
@@ -228,8 +241,8 @@ async fn insert_items(
     for (position, item) in items.iter().enumerate() {
         sqlx::query(
             "INSERT INTO transaction_items \
-             (user_id, id, transaction_id, name, quantity, unit_price, weight, total, position) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (user_id, id, transaction_id, name, quantity, unit_price, weight, total, discount, position) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(user_id)
         .bind(Uuid::new_v4().to_string())
@@ -239,6 +252,7 @@ async fn insert_items(
         .bind(item.unit_price)
         .bind(item.weight)
         .bind(item.total)
+        .bind(item.discount)
         .bind(position as i64)
         .execute(&mut *conn)
         .await?;
@@ -259,7 +273,7 @@ async fn load_items(
         return Ok(grouped);
     }
     let mut qb = QueryBuilder::<Sqlite>::new(
-        "SELECT id, transaction_id, name, quantity, unit_price, weight, total, position \
+        "SELECT id, transaction_id, name, quantity, unit_price, weight, total, discount, position \
          FROM transaction_items WHERE user_id = ",
     );
     qb.push_bind(user_id.to_string());
@@ -319,16 +333,8 @@ fn escape_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-async fn list(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Query(params): Query<ListQuery>,
-) -> AppResult<Json<Vec<Transaction>>> {
-    let mut qb = QueryBuilder::<Sqlite>::new(format!(
-        "SELECT {ROW_COLUMNS} FROM transactions WHERE user_id = "
-    ));
-    qb.push_bind(user.id.clone());
-
+/// The filters a list and its summary share, so the two always describe the same rows.
+fn push_filters(qb: &mut QueryBuilder<Sqlite>, params: &ListQuery) -> AppResult<()> {
     if let Some(search) = params
         .search
         .as_deref()
@@ -342,15 +348,28 @@ async fn list(
             .push_bind(pattern)
             .push(" ESCAPE '\\')");
     }
-    if let Some(category) = params.category {
-        qb.push(" AND category = ").push_bind(category);
+    if let Some(category) = &params.category {
+        qb.push(" AND category = ").push_bind(category.clone());
     }
-    if let Some(kind) = params.kind {
+    if let Some(kind) = &params.kind {
         if kind != "expense" && kind != "income" {
             return Err(AppError::validation("type must be 'expense' or 'income'"));
         }
-        qb.push(" AND type = ").push_bind(kind);
+        qb.push(" AND type = ").push_bind(kind.clone());
     }
+    Ok(())
+}
+
+async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(params): Query<ListQuery>,
+) -> AppResult<Json<Vec<Transaction>>> {
+    let mut qb = QueryBuilder::<Sqlite>::new(format!(
+        "SELECT {ROW_COLUMNS} FROM transactions WHERE user_id = "
+    ));
+    qb.push_bind(user.id.clone());
+    push_filters(&mut qb, &params)?;
 
     let column = match params.sort.as_deref().unwrap_or("date") {
         "date" => "date",
@@ -391,6 +410,100 @@ async fn list(
             })
             .collect(),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Offset {
+    /// Minutes the reader's clock is ahead of UTC, so months are their months.
+    pub utc_offset: Option<i32>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct MonthSummary {
+    /// `YYYY-MM`.
+    pub month: String,
+    pub count: i64,
+    pub spent: f64,
+    pub received: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    pub count: i64,
+    pub spent: f64,
+    pub received: f64,
+    /// Newest first.
+    pub months: Vec<MonthSummary>,
+}
+
+/// Totals over every matching transaction, however many pages the list takes.
+async fn summary(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(params): Query<ListQuery>,
+    Query(offset): Query<Offset>,
+) -> AppResult<Json<Summary>> {
+    let minutes = offset.utc_offset.unwrap_or(0);
+    if minutes.abs() > 14 * 60 {
+        return Err(AppError::validation("utc_offset is out of range"));
+    }
+    let mut qb = QueryBuilder::<Sqlite>::new("SELECT strftime('%Y-%m', date, ");
+    qb.push_bind(format!("{minutes:+} minutes"));
+    qb.push(
+        ") AS month, COUNT(*) AS count, \
+         SUM(CASE WHEN type = 'income' THEN 0.0 ELSE amount END) AS spent, \
+         SUM(CASE WHEN type = 'income' THEN amount ELSE 0.0 END) AS received \
+         FROM transactions WHERE user_id = ",
+    );
+    qb.push_bind(user.id.clone());
+    push_filters(&mut qb, &params)?;
+    qb.push(" GROUP BY month ORDER BY month DESC");
+    let months = qb
+        .build_query_as::<MonthSummary>()
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(Json(Summary {
+        count: months.iter().map(|m| m.count).sum(),
+        spent: months.iter().map(|m| m.spent).sum(),
+        received: months.iter().map(|m| m.received).sum(),
+        months,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SimilarQuery {
+    pub date: String,
+    pub amount: f64,
+}
+
+/// Transactions that may be the one about to be saved: the same amount within half a
+/// day. The shop is not compared, since a second scan often reads it differently.
+async fn similar(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(params): Query<SimilarQuery>,
+) -> AppResult<Json<Vec<Transaction>>> {
+    let date = DateTime::parse_from_rfc3339(&normalize_date(&params.date)?)
+        .expect("normalized dates parse")
+        .with_timezone(&Utc);
+    let bound = |hours| {
+        (date + chrono::Duration::hours(hours)).to_rfc3339_opts(SecondsFormat::Millis, true)
+    };
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM transactions WHERE user_id = ? AND date >= ? AND date <= ? \
+         AND abs(amount - ?) < 0.005 ORDER BY date DESC LIMIT 5",
+    )
+    .bind(&user.id)
+    .bind(bound(-12))
+    .bind(bound(12))
+    .bind(params.amount)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::new();
+    for id in ids {
+        out.push(fetch(&state.pool, &user.id, &id).await?);
+    }
+    Ok(Json(out))
 }
 
 async fn show(

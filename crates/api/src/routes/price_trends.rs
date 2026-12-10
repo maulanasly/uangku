@@ -254,7 +254,7 @@ async fn trends(
         .iter()
         .filter_map(|row| {
             let product = matches.resolve(&row.name);
-            (!product.promo).then(|| Sample {
+            (!product.promo && !row.discounted).then(|| Sample {
                 key: product.key,
                 name: product.display,
                 shop: shop_name(&row.merchant),

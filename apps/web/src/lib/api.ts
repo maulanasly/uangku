@@ -17,6 +17,7 @@ import type {
 	Transaction,
 	TransactionInput,
 	TransactionQuery,
+	TransactionSummary,
 	User
 } from './types.js';
 
@@ -90,6 +91,15 @@ export function createApi(fetchFn: Fetch = fetch, base = '') {
 
 		listTransactions: (query: TransactionQuery = {}) =>
 			request<Transaction[]>('GET', `/api/transactions${buildQuery({ ...query })}`),
+		/** `utcOffset`: minutes ahead of UTC, so months are the reader's. */
+		transactionSummary: (query: Pick<TransactionQuery, 'search' | 'category'>, utcOffset: number) =>
+			request<TransactionSummary>(
+				'GET',
+				`/api/transactions/summary${buildQuery({ ...query, utc_offset: utcOffset })}`
+			),
+		/** Saved transactions with this amount around this date: likely the same one. */
+		similarTransactions: (date: string, amount: number) =>
+			request<Transaction[]>('GET', `/api/transactions/similar${buildQuery({ date, amount })}`),
 		getTransaction: (id: string) =>
 			request<Transaction>('GET', `/api/transactions/${encodeURIComponent(id)}`),
 		createTransaction: (input: TransactionInput) =>
