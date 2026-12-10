@@ -61,7 +61,28 @@ Phase 3, trends (`crates/api/src/routes/price_trends.rs`):
 - A change beyond threefold is listed as a likely misread receipt, outside the basket.
 - The item chart draws one line per shop, through regular prices only.
 
-Phase 4: local-model name suggestions, confirmed by the owner.
+Phase 4, local-model name suggestions: **tested on 2026-12-10 and not adopted.** See
+below.
+
+## Local models tested for naming
+
+16 of the owner's printed names, on the development machine (RTX 4060, 8 GB) through
+Ollama at temperature 0, asked for the full product name:
+
+| Model | Result |
+| --- | --- |
+| `qwen2.5-coder:7b` | Invents (`I/F BISC.WNDRLND` became "Ikan Hiu", shark), always sure |
+| `bonsai-8b` | Mostly copies the name; some inventions, always sure |
+| `qwen3:8b`, with and without thinking | Mostly copies; `POP MIE PD.DWR AYM75` became "Padang Daging Ayam" |
+| `gemma3:4b` | Invents most of all (`MO BKR CHOCOLATE DNT` became "M&M's Chocolate") |
+
+Worked examples in the prompt helped a little. A mechanical check (every word must be
+a possible expansion of a printed one) rejected most inventions, but let "Chocolate
+Dent" and "Biscornell" through. No model produced a correct expansion that
+`item_names.rs` did not, so a suggestion would cost attention and return nothing.
+
+Worth repeating with a fine-tuned model once confirmed names number in the hundreds,
+or with a product list to choose from instead of free text.
 
 ## Consequences
 
