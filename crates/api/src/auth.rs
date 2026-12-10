@@ -117,6 +117,69 @@ pub async fn seed_categories(
     Ok(())
 }
 
+/// Creates an account with its personal space and default categories.
+pub async fn create_user(
+    conn: &mut SqliteConnection,
+    email: &str,
+    password: &str,
+    currency: &str,
+) -> Result<String, AppError> {
+    let email = normalize_email(email)?;
+    check_password(password)?;
+    let password_hash = hash_password(password)?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if exists.is_some() {
+        return Err(AppError::Conflict(
+            "an account with this email already exists".into(),
+        ));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash, created_at, currency) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(&now)
+    .bind(currency)
+    .execute(&mut *conn)
+    .await?;
+    // The personal space shares the account's id.
+    sqlx::query("INSERT INTO spaces (id, personal_of, created_at) VALUES (?, ?, ?)")
+        .bind(&id)
+        .bind(&id)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+    seed_categories(conn, &id).await?;
+    Ok(id)
+}
+
+/// Replaces a password and signs the account out everywhere.
+pub async fn set_password(pool: &SqlitePool, email: &str, password: &str) -> Result<(), AppError> {
+    let email = normalize_email(email)?;
+    check_password(password)?;
+    let password_hash = hash_password(password)?;
+    let mut tx = pool.begin().await?;
+    let id: String =
+        sqlx::query_scalar("UPDATE users SET password_hash = ? WHERE email = ? RETURNING id")
+            .bind(&password_hash)
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(AppError::NotFound("account"))?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 pub struct NewSession {
     pub token: String,
     pub cookie: String,

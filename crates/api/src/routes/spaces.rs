@@ -412,11 +412,13 @@ async fn find_invite(state: &AppState, user: &AuthUser, token: &str) -> AppResul
          EXISTS (SELECT 1 FROM space_members m \
                  WHERE m.space_id = s.id AND m.user_id = ?) AS already_member \
          FROM space_invites i JOIN spaces s ON s.id = i.space_id \
-         WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ?"
+         WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ? \
+         AND (i.reserved_for IS NULL OR i.reserved_for = ?)"
     )))
     .bind(&user.id)
     .bind(hash_token(token.trim()))
     .bind(now())
+    .bind(&user.id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or(AppError::NotFound("invite"))
@@ -444,10 +446,12 @@ async fn accept(
     // Claimed in the same statement that checks it, so a link works for one person.
     let claimed = sqlx::query(
         "UPDATE space_invites SET used_at = ?1 \
-         WHERE token_hash = ?2 AND used_at IS NULL AND expires_at > ?1",
+         WHERE token_hash = ?2 AND used_at IS NULL AND expires_at > ?1 \
+         AND (reserved_for IS NULL OR reserved_for = ?3)",
     )
     .bind(now())
     .bind(hash_token(body.token.trim()))
+    .bind(&user.id)
     .execute(&mut *tx)
     .await?;
     if claimed.rows_affected() == 0 {

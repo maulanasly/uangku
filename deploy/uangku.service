@@ -14,6 +14,8 @@ Environment=UANGKU_BIND=127.0.0.1:8080
 # Caddy in front overwrites X-Forwarded-For; without this every client shares one rate-limit bucket.
 Environment=UANGKU_TRUST_PROXY=1
 Environment=RUST_LOG=uangku_api=info,tower_http=warn
+# Nobody can sign up without a group invite. Make your own account with --add-user.
+Environment=UANGKU_REGISTRATION=invite
 # Training data capture (off by default). Images go to their own directory, not the
 # database or its backups. See "Receipt scans for training" in deploy/README.md.
 #Environment=UANGKU_SCAN_CAPTURE_DIR=/var/lib/uangku/scans
@@ -21,6 +23,8 @@ Environment=RUST_LOG=uangku_api=info,tower_http=warn
 ExecStart=/opt/uangku/uangku-api
 Restart=on-failure
 RestartSec=3
+# The server has 2 GB for everything; normal use is well under this.
+MemoryMax=512M
 
 # Hardening: the process only needs its state directory.
 NoNewPrivileges=true

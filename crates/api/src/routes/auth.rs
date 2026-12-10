@@ -10,13 +10,12 @@ use axum::{
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
-use uuid::Uuid;
 
 use crate::{
     AppState,
     auth::{
-        self, AuthUser, check_password, clear_cookie, create_session, delete_session,
-        hash_password, normalize_email, token_from_parts, verify_password,
+        self, AuthUser, clear_cookie, create_session, delete_session, hash_password,
+        normalize_email, token_from_parts, verify_password,
     },
     error::{AppError, AppResult},
     rate_limit::ClientKey,
@@ -51,6 +50,8 @@ pub struct Registration {
     pub password: String,
     /// One of [`CURRENCIES`]; the column default (`$`) applies when absent.
     pub currency: Option<String>,
+    /// Token of a group invite; required when sign-ups are by invitation.
+    pub invite: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +73,7 @@ fn limit_auth(state: &AppState, client: &ClientKey) -> AppResult<()> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/register", post(register))
+        .route("/auth/config", get(config))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me).patch(update_preferences))
@@ -94,50 +96,66 @@ async fn load_user(pool: &SqlitePool, id: &str) -> AppResult<User> {
     .ok_or(AppError::NotFound("user"))
 }
 
+fn by_invitation() -> AppError {
+    AppError::Forbidden("sign-ups are by invitation; ask for a new invite link")
+}
+
+async fn invite_is_free(pool: &SqlitePool, token_hash: Option<&str>) -> AppResult<bool> {
+    let free: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM space_invites WHERE token_hash = ? AND used_at IS NULL \
+         AND reserved_for IS NULL AND expires_at > ?",
+    )
+    .bind(token_hash)
+    .bind(Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    .fetch_optional(pool)
+    .await?;
+    Ok(free.is_some())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicConfig {
+    open_registration: bool,
+}
+
+/// What the sign-up page needs to know before anyone is signed in.
+async fn config(State(state): State<AppState>) -> Json<PublicConfig> {
+    Json(PublicConfig {
+        open_registration: state.open_registration,
+    })
+}
+
 async fn register(
     State(state): State<AppState>,
     client: ClientKey,
     Json(body): Json<Registration>,
 ) -> AppResult<Response> {
     limit_auth(&state, &client)?;
-    let email = normalize_email(&body.email)?;
-    check_password(&body.password)?;
     let currency = match body.currency.as_deref() {
         Some(symbol) => check_currency(symbol)?,
         None => "$",
     };
-    let password_hash = hash_password(&body.password)?;
-    let user_id = Uuid::new_v4().to_string();
-
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM users WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await?;
-    if exists.is_some() {
-        return Err(AppError::Conflict(
-            "an account with this email already exists".into(),
-        ));
+    // Before anything about the email, so a closed server reveals nothing.
+    let invite = body.invite.as_deref().map(auth::hash_token);
+    if !state.open_registration && !invite_is_free(&state.pool, invite.as_deref()).await? {
+        return Err(by_invitation());
     }
 
     let mut tx = state.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO users (id, email, password_hash, created_at, currency) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(&user_id)
-    .bind(&email)
-    .bind(&password_hash)
-    .bind(Utc::now().to_rfc3339())
-    .bind(currency)
-    .execute(&mut *tx)
-    .await?;
-    // The personal space shares the account's id.
-    sqlx::query("INSERT INTO spaces (id, personal_of, created_at) VALUES (?, ?, ?)")
+    let user_id = auth::create_user(&mut tx, &body.email, &body.password, currency).await?;
+    if !state.open_registration {
+        let held = sqlx::query(
+            "UPDATE space_invites SET reserved_for = ? \
+             WHERE token_hash = ? AND reserved_for IS NULL AND used_at IS NULL",
+        )
         .bind(&user_id)
-        .bind(&user_id)
-        .bind(Utc::now().to_rfc3339())
+        .bind(&invite)
         .execute(&mut *tx)
         .await?;
-    auth::seed_categories(&mut tx, &user_id).await?;
+        if held.rows_affected() == 0 {
+            return Err(by_invitation());
+        }
+    }
     tx.commit().await?;
 
     let session = create_session(&state.pool, &user_id, state.secure_cookies).await?;

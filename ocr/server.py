@@ -17,6 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from rapidocr import RapidOCR
 
 MAX_BYTES = 8 * 1024 * 1024
+# Sized for a 2 GB server, with a 1 GB ceiling in uangku-ocr.service. A 12-megapixel
+# phone photo peaks near 830 MB with these settings, against 920 MB at RapidOCR's
+# default batch of 6. The side length stays at its default: shrinking it to 1,500 px
+# moved text boxes enough to pair a price with the wrong row on a real receipt.
+ENGINE = {
+    "Rec.rec_batch_num": 2,
+    "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+}
 # One inference at a time: a 2-core VPS has no room for parallel OCR bursts.
 # Re-entrant: `extract` holds it while `engine()` may take it again on a cold start.
 _engine_lock = threading.RLock()
@@ -28,7 +36,7 @@ def engine() -> RapidOCR:
     if _engine is None:
         with _engine_lock:
             if _engine is None:
-                _engine = RapidOCR()
+                _engine = RapidOCR(params=ENGINE)
     return _engine
 
 

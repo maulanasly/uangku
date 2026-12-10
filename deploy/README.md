@@ -33,6 +33,29 @@ systemctl enable --now uangku.service
 systemctl enable --now uangku-backup.timer
 ```
 
+Make your account. The password is typed, never passed as an argument, so it stays out of
+the shell history:
+
+```bash
+systemd-ask-password "Password (10 or more characters):" | sudo -u uangku \
+  env UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
+  /opt/uangku/uangku-api --add-user you@example.com
+```
+
+Everyone else joins through a group invite link. If someone forgets their password, run the
+same command with `--set-password`; it also signs them out everywhere.
+
+To bring your data from another machine instead, copy its database over **before** the first
+start, and skip `--add-user`:
+
+```bash
+# on that machine
+make backup
+scp backups/uangku-<newest>.sqlite root@server:/var/lib/uangku/uangku.sqlite
+# on the server
+chown uangku:uangku /var/lib/uangku/uangku.sqlite && chmod 0640 /var/lib/uangku/uangku.sqlite
+```
+
 Check:
 
 ```bash
@@ -87,7 +110,8 @@ Uncomment `UANGKU_SCAN_CAPTURE_DIR` and `UANGKU_SCAN_CAPTURE_EMAILS` in
 image under `/var/lib/uangku/scans` (inside the service's writable state directory, but
 separate from the database) and the OCR lines and draft in `receipt_scans`.
 
-The daily backup does not include the images. To pull them to the training machine:
+The daily backup copies new images to `/var/lib/uangku/backups/scans`. To export
+them for training:
 
 ```bash
 sudo -u uangku env UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
@@ -117,8 +141,22 @@ sudo -u uangku UANGKU_DATABASE_URL=sqlite:///var/lib/uangku/uangku.sqlite \
   /opt/uangku/uangku-api --backup /var/lib/uangku/backups 14
 ```
 
-Copy backups off the host (object storage or `rsync`): a snapshot on the same disk does
-not survive disk loss.
+Receipt photos are copied to `backups/scans`; only new ones, and none are ever removed.
+
+**Keep a copy off the server.** A backup on the same disk does not survive losing it. From
+another machine with SSH access:
+
+```bash
+make pull-backups VPS=root@your-server     # copies, then checks the newest snapshot
+# every day at 07:00, from that machine's crontab:
+# 0 7 * * * cd /path/to/uangku && make pull-backups VPS=root@your-server
+```
+
+Check any snapshot without touching the live data:
+
+```bash
+uangku-api --verify-backup /var/lib/uangku/backups/uangku-<timestamp>.sqlite
+```
 
 ## 5. Restore drill (run before launch and after major changes)
 
@@ -156,8 +194,9 @@ step above provides.
 - Backup freshness: alert when the newest file in `/var/lib/uangku/backups` is older
   than 48 hours.
 
-## Known gaps before public exposure
+## Known gaps
 
-Rate limiting covers registration and login only. Email verification, password reset,
-and a CSRF token are not implemented; do not open registration to the public internet
-until those land (tracked in `docs/web-backlog.md`, WEB-066 to WEB-068).
+Sign-ups are by invitation (`UANGKU_REGISTRATION=invite` in the unit). There is no email
+verification, no password reset by email (use `--set-password`), and no CSRF token: the
+session cookie is `SameSite=Lax` and the API takes JSON only. See WEB-066 to WEB-068 in
+`docs/web-backlog.md` before opening sign-ups to everyone.

@@ -87,8 +87,10 @@ export function createApi(
 
 	return {
 		me: () => request<User>('GET', '/api/auth/me'),
-		register: (email: string, password: string, currency?: string) =>
-			request<User>('POST', '/api/auth/register', { email, password, currency }),
+		authConfig: () => request<{ openRegistration: boolean }>('GET', '/api/auth/config'),
+		/** `invite` is a group invite token, required when sign-ups are by invitation. */
+		register: (email: string, password: string, currency?: string, invite?: string) =>
+			request<User>('POST', '/api/auth/register', { email, password, currency, invite }),
 		login: (email: string, password: string) =>
 			request<User>('POST', '/api/auth/login', { email, password }),
 		logout: () => request<void>('POST', '/api/auth/logout'),

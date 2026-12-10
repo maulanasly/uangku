@@ -9,6 +9,7 @@ pub struct Config {
     /// that overwrites the header; otherwise clients can spoof it.
     pub trust_proxy: bool,
     pub secure_cookies: bool,
+    pub open_registration: bool,
 }
 
 impl Config {
@@ -20,6 +21,8 @@ impl Config {
             cors_origin: env::var("UANGKU_CORS_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:5173".to_string()),
             trust_proxy: env::var("UANGKU_TRUST_PROXY").as_deref() == Ok("1"),
+            // Anything but "open" closes it, so a typo fails safe.
+            open_registration: env::var("UANGKU_REGISTRATION").map_or(true, |v| v == "open"),
             secure_cookies: env::var("UANGKU_SECURE_COOKIES").as_deref() != Ok("0"),
         }
     }

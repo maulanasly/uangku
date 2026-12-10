@@ -10,6 +10,7 @@ pub mod receipt_enrich;
 pub mod receipt_parser;
 pub mod routes;
 pub mod scans;
+pub mod security;
 
 #[cfg(feature = "embed-web")]
 pub mod static_assets;
@@ -28,6 +29,8 @@ pub struct AppState {
     pub auth_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
     pub trust_proxy: bool,
     pub secure_cookies: bool,
+    /// Anyone may sign up; otherwise only with a group invite.
+    pub open_registration: bool,
     pub ocr: std::sync::Arc<crate::ocr::OcrService>,
     /// Receipt parses: 30 per hour per account, on top of the IP-based auth limit.
     pub ocr_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
@@ -46,6 +49,7 @@ impl AppState {
             )),
             trust_proxy: false,
             secure_cookies: true,
+            open_registration: true,
             ocr: std::sync::Arc::new(crate::ocr::OcrService::disabled()),
             ocr_limit: std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
                 30,
@@ -59,6 +63,7 @@ impl AppState {
         Self {
             trust_proxy: config.trust_proxy,
             secure_cookies: config.secure_cookies,
+            open_registration: config.open_registration,
             ocr: std::sync::Arc::new(crate::ocr::OcrService::from_env()),
             scan_capture: crate::scans::ScanCapture::from_env().map(std::sync::Arc::new),
             ..Self::new(pool)
@@ -96,6 +101,7 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
         Err(_) => CorsLayer::new(),
     };
 
+    let https = state.secure_cookies;
     let router = Router::new()
         .merge(routes::router())
         .layer(TraceLayer::new_for_http())
@@ -106,5 +112,7 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
     #[cfg(feature = "embed-web")]
     let router = router.fallback(static_assets::serve);
 
-    router
+    router.layer(axum::middleware::from_fn(move |request, next| {
+        security::headers(https, request, next)
+    }))
 }

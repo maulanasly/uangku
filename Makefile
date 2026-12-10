@@ -19,7 +19,7 @@ E2E_DB    := /tmp/uangku-e2e.sqlite
         check check-api check-web check-ocr \
         test test-api test-web e2e \
         build build-web build-embed run preview \
-        backup export-scans reset-db fmt clean
+        backup pull-backups export-scans reset-db fmt clean
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -104,8 +104,17 @@ run: build-embed ## Run the single binary on :8080
 preview: ## Serve the last SPA build on :4173
 	cd $(WEB_DIR) && npm run preview
 
-backup: ## Snapshot the local development database into ./backups
-	cd $(API_DIR) && cargo run -q -- --backup $(abspath backups) 7
+# Brings the server's snapshots and receipt photos here, then proves the newest one
+# can be restored. Run it from cron on this machine for an off-server copy:
+#   make pull-backups VPS=root@your-server
+pull-backups: ## Copy the VPS backups here and check the newest (VPS=user@host)
+	@test -n "$(VPS)" || { echo "set VPS, e.g. make pull-backups VPS=root@203.0.113.5"; exit 1; }
+	mkdir -p backups/vps
+	rsync -a --partial $(VPS):/var/lib/uangku/backups/ backups/vps/
+	cd $(API_DIR) && cargo run -q -- --verify-backup $$(ls -1 $(abspath backups/vps)/uangku-*.sqlite | tail -1)
+
+backup: ## Snapshot the local database and receipt photos into ./backups
+	cd $(API_DIR) && UANGKU_SCAN_CAPTURE_DIR=$(SCAN_DIR) cargo run -q -- --backup $(abspath backups) 7
 
 # Point UANGKU_SCAN_CAPTURE_DIR and UANGKU_DATABASE_URL at the VPS paths when running
 # the binary there; locally this exports the development database's scans.
