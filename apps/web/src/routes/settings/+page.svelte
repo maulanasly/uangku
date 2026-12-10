@@ -11,11 +11,12 @@
 		{ value: 'dark', label: 'Dark' }
 	];
 
+	let displayName = $state(auth.user?.displayName ?? '');
 	let saving = $state(false);
 	let error = $state<string | null>(null);
 	let saved = $state<string | null>(null);
 
-	async function save(patch: { currency?: string; theme?: ThemePreference }, what: string) {
+	async function save(patch: { currency?: string; theme?: ThemePreference; displayName?: string }, what: string) {
 		saving = true;
 		error = null;
 		saved = null;
@@ -45,7 +46,7 @@
 
 <div class="grid">
 	<fieldset class="card" disabled={saving}>
-		<legend>Currency symbol</legend>
+		<legend>Personal currency</legend>
 		<p class="muted hint">Changes how amounts are shown. Stored amounts stay the same.</p>
 		<div class="options">
 			{#each supportedSymbols as symbol (symbol)}
@@ -54,7 +55,7 @@
 						type="radio"
 						name="currency"
 						value={symbol}
-						checked={currency.symbol === symbol}
+						checked={currency.personal === symbol}
 						onchange={() => save({ currency: symbol }, 'Currency')}
 					/>
 					{symbol}
@@ -62,8 +63,8 @@
 			{/each}
 		</div>
 		<p class="muted money">
-			Example: {formatExact(1234567.5, currency.symbol)} in lists and forms,
-			{formatMoney(1234567.5, currency.symbol)} in summaries.
+			Example: {formatExact(1234567.5, currency.personal)} in lists and forms,
+			{formatMoney(1234567.5, currency.personal)} in summaries.
 		</p>
 	</fieldset>
 
@@ -86,6 +87,36 @@
 	</fieldset>
 </div>
 
+<section class="card plan" aria-labelledby="groups-title">
+	<h2 id="groups-title">Groups</h2>
+	<ul>
+		<li>
+			<a href="/groups">Groups</a>
+			<span class="muted">Share transactions and lists with family or on a trip.</span>
+		</li>
+		<li>
+			<form
+				class="your-name"
+				onsubmit={(e) => {
+					e.preventDefault();
+					save({ displayName: displayName.trim() }, 'Name');
+				}}
+			>
+				<label>
+					Your name in groups
+					<input
+						maxlength="40"
+						autocomplete="name"
+						placeholder={auth.user?.email.split('@')[0]}
+						bind:value={displayName}
+					/>
+				</label>
+				<button disabled={saving || displayName.trim() === auth.user?.displayName}>Save name</button>
+			</form>
+		</li>
+	</ul>
+</section>
+
 <section class="card plan" aria-labelledby="plan-title">
 	<h2 id="plan-title">Budgets, categories, and prices</h2>
 	<ul>
@@ -105,6 +136,22 @@
 </section>
 
 <style>
+	.your-name {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 0.5rem;
+	}
+
+	.your-name label {
+		display: grid;
+		gap: 0.25rem;
+		font-size: 0.875rem;
+		color: var(--muted);
+		flex: 0 1 18rem;
+		min-width: 0;
+	}
+
 	.plan {
 		margin-top: 1rem;
 	}

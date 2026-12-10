@@ -118,6 +118,9 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 
 ## Endpoints (iteration 1)
 
+Record endpoints act on the personal space, or on the group named in an `X-Space-Id` header
+(`404` unless you are a member, ADR-0010).
+
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/auth/register` | `{email, password}`; seeds the three default categories for the new account; sets the session cookie |
@@ -127,6 +130,12 @@ cargo test --features embed-web   # also covers the embedded-asset fallback
 | PATCH | `/api/auth/me` | `{currency?, theme?}`; currency is one of `$ Rp € £ ¥`, theme is `system`, `light`, or `dark` |
 | POST | `/api/receipts/parse` | Multipart field `image` (JPEG/PNG/WebP, 8 MB), optional `purpose=list` for shopping list photos (never kept as training data). Returns `{provider, receipt, scanId}` (`scanId` is null unless training capture is on for the account) with merchant, date, amount, items, totals, reconciliation warning, and `rawText`. 30 per hour per account |
 | GET | `/health`, `/ready` | `/ready` verifies database access |
+| GET, POST | `/api/spaces` | The personal space, then groups by name; `POST {name, currency}` creates a group you own |
+| GET, PATCH, DELETE | `/api/spaces/{id}` | Group with members, and unused invites for the owner. Owner only: `PATCH {name?, currency?}`, `DELETE` with everything in it |
+| POST | `/api/spaces/{id}/owner` | `{userId}`: hand the group to a member |
+| DELETE | `/api/spaces/{id}/members/{userId}` | The owner removes a member, or a member leaves |
+| POST, DELETE | `/api/spaces/{id}/invites[/{inviteId}]` | Owner only. One use, 7 days; the token is returned once |
+| POST | `/api/invites/preview`, `/api/invites/accept` | `{token}` |
 | GET, POST | `/api/categories` | Each category has a `kind`: `expense` (default) or `income`. The seeded Salary is income |
 | PATCH, DELETE | `/api/categories/{id}` | `PATCH {name?, icon?, kind?}`; changing `kind` moves its transactions to that type. Delete returns `409` while transactions or budgets reference it |
 | GET | `/api/transactions` | Query: `search`, `category`, `type`, `sort` (`date`\|`amount`), `direction` (`asc`\|`desc`), `limit` (1–500, default 100), `offset` |

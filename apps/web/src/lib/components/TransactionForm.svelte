@@ -2,6 +2,7 @@
 	import { amountNote, followsItemsInitially } from '#lib/amount.js';
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api.js';
+	import { spaces } from '#lib/spaces.svelte.js';
 	import { currency } from '#lib/currency.svelte.js';
 	import { formatDate, fromDateInput, toDateInput } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
@@ -336,7 +337,7 @@
 	<div class="actions">
 		<button type="button" onclick={oncancel} disabled={submitting}>Cancel</button>
 		<button type="submit" class="primary" disabled={submitting || checking}>
-			{submitting ? 'Saving…' : 'Save transaction'}
+			{submitting ? 'Saving…' : spaces.group ? `Save to ${spaces.group.name}` : 'Save transaction'}
 		</button>
 	</div>
 </form>

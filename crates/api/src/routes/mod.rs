@@ -8,6 +8,7 @@ mod price_trends;
 mod products;
 mod receipts;
 mod shopping_lists;
+mod spaces;
 mod transactions;
 
 use axum::{Router, routing::get};
@@ -26,6 +27,7 @@ pub fn router() -> Router<AppState> {
                 .merge(transactions::router())
                 .merge(receipts::router())
                 .merge(shopping_lists::router())
+                .merge(spaces::router())
                 .merge(budgets::router())
                 .merge(analytics::router())
                 .merge(items::router())

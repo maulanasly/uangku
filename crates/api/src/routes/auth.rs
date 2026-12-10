@@ -33,6 +33,8 @@ pub struct User {
     pub email: String,
     pub currency: String,
     pub theme: String,
+    /// Shown to other members of a group; empty uses the start of the email.
+    pub display_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +58,8 @@ pub struct Registration {
 pub struct PreferencesPatch {
     pub currency: Option<String>,
     pub theme: Option<String>,
+    #[serde(rename = "displayName")]
+    pub display_name: Option<String>,
 }
 
 fn limit_auth(state: &AppState, client: &ClientKey) -> AppResult<()> {
@@ -81,11 +85,13 @@ fn with_cookie(mut response: Response, cookie: String) -> Response {
 }
 
 async fn load_user(pool: &SqlitePool, id: &str) -> AppResult<User> {
-    sqlx::query_as::<_, User>("SELECT id, email, currency, theme FROM users WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(AppError::NotFound("user"))
+    sqlx::query_as::<_, User>(
+        "SELECT id, email, currency, theme, display_name FROM users WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::NotFound("user"))
 }
 
 async fn register(
@@ -124,6 +130,13 @@ async fn register(
     .bind(currency)
     .execute(&mut *tx)
     .await?;
+    // The personal space shares the account's id.
+    sqlx::query("INSERT INTO spaces (id, personal_of, created_at) VALUES (?, ?, ?)")
+        .bind(&user_id)
+        .bind(&user_id)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut *tx)
+        .await?;
     auth::seed_categories(&mut tx, &user_id).await?;
     tx.commit().await?;
 
@@ -190,7 +203,7 @@ async fn logout(
     ))
 }
 
-fn check_currency(symbol: &str) -> AppResult<&'static str> {
+pub(crate) fn check_currency(symbol: &str) -> AppResult<&'static str> {
     CURRENCIES
         .iter()
         .find(|c| **c == symbol)
@@ -223,6 +236,17 @@ async fn update_preferences(
         }
         sqlx::query("UPDATE users SET theme = ? WHERE id = ?")
             .bind(theme)
+            .bind(&user.id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if let Some(name) = &body.display_name {
+        let name = name.trim();
+        if name.chars().count() > 40 {
+            return Err(AppError::validation("name must be at most 40 characters"));
+        }
+        sqlx::query("UPDATE users SET display_name = ? WHERE id = ?")
+            .bind(name)
             .bind(&user.id)
             .execute(&state.pool)
             .await?;

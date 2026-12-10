@@ -19,7 +19,7 @@ use sqlx::{FromRow, SqlitePool};
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
     item_names::identify,
     receipt_enrich::shop_name,
@@ -61,7 +61,7 @@ pub(super) struct LineRow {
 /// Spending line items, newest first, optionally limited to a date range.
 pub(super) async fn lines(
     state: &AppState,
-    user_id: &str,
+    space_id: &str,
     range: Option<(String, String)>,
 ) -> AppResult<Vec<LineRow>> {
     let (from, to) = range.unwrap_or_else(|| (String::new(), "9999".into()));
@@ -72,12 +72,12 @@ pub(super) async fn lines(
          CASE WHEN i.discount > 0 THEN NULL ELSE i.unit_price END AS unit_price, \
          i.weight, i.total - i.discount AS total, i.discount > 0 AS discounted \
          FROM transaction_items i \
-         JOIN transactions t ON t.user_id = i.user_id AND t.id = i.transaction_id \
-         LEFT JOIN categories c ON c.user_id = t.user_id AND c.id = t.category \
-         WHERE i.user_id = ? AND t.type = 'expense' AND t.date >= ? AND t.date <= ? \
+         JOIN transactions t ON t.space_id = i.space_id AND t.id = i.transaction_id \
+         LEFT JOIN categories c ON c.space_id = t.space_id AND c.id = t.category \
+         WHERE i.space_id = ? AND t.type = 'expense' AND t.date >= ? AND t.date <= ? \
          ORDER BY t.date DESC, i.position",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(from)
     .bind(to)
     .fetch_all(&state.pool)
@@ -85,13 +85,13 @@ pub(super) async fn lines(
 }
 
 /// The printed name of every purchase, one entry per line bought.
-pub(crate) async fn purchased_names(pool: &SqlitePool, user_id: &str) -> AppResult<Vec<String>> {
+pub(crate) async fn purchased_names(pool: &SqlitePool, space_id: &str) -> AppResult<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT i.name FROM transaction_items i \
-         JOIN transactions t ON t.user_id = i.user_id AND t.id = i.transaction_id \
-         WHERE i.user_id = ? AND t.type = 'expense' AND i.total > i.discount",
+         JOIN transactions t ON t.space_id = i.space_id AND t.id = i.transaction_id \
+         WHERE i.space_id = ? AND t.type = 'expense' AND i.total > i.discount",
     )
-    .bind(user_id)
+    .bind(space_id)
     .fetch_all(pool)
     .await?)
 }
@@ -118,12 +118,12 @@ pub struct CategoryTopItems {
 
 async fn top_items(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(params): Query<SpendingQuery>,
 ) -> AppResult<Json<Vec<CategoryTopItems>>> {
     let (from, to) = normalize_range(&params)?;
-    let rows = lines(&state, &user.id, Some((rfc3339(from), rfc3339(to)))).await?;
-    let matches = Matches::load(&state.pool, &user.id).await?;
+    let rows = lines(&state, &space.id, Some((rfc3339(from), rfc3339(to)))).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
     Ok(Json(rank_top_items(rows, &matches)))
 }
 
@@ -272,7 +272,7 @@ pub(super) fn priced(rows: Vec<LineRow>) -> impl Iterator<Item = LineRow> {
 
 async fn price_list(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(params): Query<PriceListQuery>,
 ) -> AppResult<Json<Vec<PriceSummary>>> {
     let search = params
@@ -285,8 +285,8 @@ async fn price_list(
                 .to_lowercase()
         })
         .unwrap_or_default();
-    let matches = Matches::load(&state.pool, &user.id).await?;
-    let rows = lines(&state, &user.id, None).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
+    let rows = lines(&state, &space.id, None).await?;
     // Rows are newest first, so the first row per product is its latest purchase.
     let mut order: Vec<String> = Vec::new();
     let mut by_key: HashMap<String, PriceSummary> = HashMap::new();
@@ -350,15 +350,15 @@ async fn price_list(
 
 async fn price_history(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(params): Query<PriceHistoryQuery>,
 ) -> AppResult<Json<PriceHistory>> {
     if params.name.trim().is_empty() {
         return Err(AppError::validation("name must not be empty"));
     }
-    let matches = Matches::load(&state.pool, &user.id).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
     let key = matches.resolve(&params.name).key;
-    let rows: Vec<LineRow> = priced(lines(&state, &user.id, None).await?)
+    let rows: Vec<LineRow> = priced(lines(&state, &space.id, None).await?)
         .filter(|r| matches.resolve(&r.name).key == key)
         .collect();
     build_history(rows, &matches)

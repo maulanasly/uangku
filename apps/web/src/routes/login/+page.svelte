@@ -45,7 +45,7 @@
 			{submitting ? 'Signing in…' : 'Sign in'}
 		</button>
 	</form>
-	<p class="muted switch">No account? <a href="/register">Create one</a></p>
+	<p class="muted switch">No account? <a href={`/register${page.url.search}`}>Create one</a></p>
 </div>
 
 <style>

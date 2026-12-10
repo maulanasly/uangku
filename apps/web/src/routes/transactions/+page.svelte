@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/api.js';
 	import { currency } from '#lib/currency.svelte.js';
+	import { spaces } from '#lib/spaces.svelte.js';
 	import { groupByMonth, utcOffset } from '#lib/dates.js';
 	import { formatDate } from '#lib/format.js';
 	import { formatExact } from '#lib/money.js';
@@ -202,6 +203,7 @@
 								<span class="muted meta">
 									{formatDate(t.date)} · {categoryNames.get(t.category) ?? t.category}
 									{#if t.type === 'income'}· Income{/if}
+									{#if spaces.group && t.addedBy}· added by {t.addedBy}{/if}
 									{#if t.items.length > 0}· {t.items.length} item{t.items.length === 1 ? '' : 's'}{/if}
 								</span>
 							</span>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { auth } from '#lib/auth.svelte.js';
 	import { currencyChoices } from '#lib/currency.svelte.js';
 
@@ -26,7 +27,7 @@
 		submitting = true;
 		try {
 			await auth.register(email, password, currency);
-			await goto('/dashboard', { replace: true });
+			await goto(page.url.searchParams.get('next') || '/dashboard', { replace: true });
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -77,7 +78,7 @@
 			{submitting ? 'Creating…' : 'Create account'}
 		</button>
 	</form>
-	<p class="muted switch">Already have an account? <a href="/login">Sign in</a></p>
+	<p class="muted switch">Already have an account? <a href={`/login${page.url.search}`}>Sign in</a></p>
 </div>
 
 <style>

@@ -49,7 +49,7 @@ async function visit(path) {
 
 async function addTransaction({ merchant, category, amount, items = [] }) {
 	await visit('/transactions/new');
-	await page.selectOption('select', category);
+	await page.getByLabel('Category').selectOption(category);
 	await page.getByLabel('Merchant').fill(merchant);
 	if (items.length === 0) {
 		await page.getByLabel(/^Amount/).fill(String(amount));
@@ -84,16 +84,9 @@ describe('uangku web', () => {
 		assert.equal(await page.getByLabel('Currency').inputValue(), 'Rp');
 		await page.getByLabel('Currency').selectOption('$');
 		await page.getByRole('button', { name: 'Create account' }).click();
-		await Promise.race([
-			atUrl(/\/dashboard/),
-			page
-				.locator('.error')
-				.waitFor()
-				.then(async () => {
-					// e.g. 429 after repeated runs against one server: restart it.
-					throw new Error(`registration failed: ${await page.locator('.error').textContent()}`);
-				})
-		]);
+		// Signing up continues to the page first asked for.
+		await atUrl(/\/budgets$/);
+		await visit('/dashboard');
 		await page.getByText('No budgets apply to this month.').waitFor();
 	});
 
@@ -442,6 +435,85 @@ describe('uangku web', () => {
 		assert.equal(await page.getByRole('button', { name: /^Show/ }).count(), 0);
 	});
 
+	it('shares a group by invite link, live, and keeps personal records apart', async () => {
+		await visit('/groups');
+		await page.getByLabel('New group').fill('Bali trip');
+		await page.getByRole('button', { name: 'Create group' }).click();
+		await page.getByRole('heading', { name: 'Bali trip', level: 1 }).waitFor();
+		await page.getByRole('button', { name: 'Create invite link' }).click();
+		const link = await page.getByLabel('Invite link').inputValue();
+		assert.match(link, /\/join#[0-9a-f]{64}$/);
+
+		// A friend with no account opens the link, signs up, and lands on the invite.
+		const friend = await (await browser.newContext()).newPage();
+		await friend.goto(link);
+		await friend.waitForURL(/\/login/);
+		await friend.getByRole('link', { name: 'Create one' }).click();
+		await friend.getByRole('heading', { name: 'Create account' }).waitFor();
+		await friend.getByLabel('Email').fill(`budi-${Date.now()}@example.com`);
+		await friend.getByLabel('Password', { exact: true }).fill(password);
+		await friend.getByLabel('Confirm password').fill(password);
+		await friend.getByRole('button', { name: 'Create account' }).click();
+		await friend.getByText(/invited you/).waitFor();
+		await friend.getByRole('button', { name: 'Join Bali trip' }).click();
+		await friend.getByRole('heading', { name: 'Dashboard' }).waitFor();
+		const working = friend.getByLabel('Working in');
+		assert.equal(await working.locator('option:checked').textContent(), 'Bali trip');
+
+		// The owner adds to the group; the form says where it goes.
+		await page.getByRole('button', { name: 'Open Bali trip' }).click();
+		await page.getByRole('heading', { name: 'Dashboard' }).waitFor();
+		await visit('/transactions/new');
+		await page.getByLabel('Category').selectOption('cat_food');
+		await page.getByLabel('Merchant').fill('Warung Made');
+		await page.getByLabel(/^Amount/).fill('90000');
+		await page.getByRole('button', { name: 'Save to Bali trip' }).click();
+		await atUrl(/\/transactions$/);
+		await page.locator('.row', { hasText: 'Warung Made' }).waitFor();
+		assert.equal(await page.locator('.row').count(), 1, 'no personal records in the group');
+
+		await friend.goto(`${BASE}/transactions`);
+		await friend.locator('.row', { hasText: 'Warung Made' }).waitFor();
+		assert.match(await friend.locator('.row').textContent(), /added by e2e-/);
+
+		// A tick by one shows up for the other without reloading.
+		await visit('/lists');
+		await page.getByLabel('New list').fill('Beach');
+		await page.getByRole('button', { name: 'Create list' }).click();
+		await page.getByRole('heading', { name: 'Beach' }).waitFor();
+		await page.getByLabel('Item', { exact: true }).fill('Sunscreen');
+		await page.getByRole('button', { name: 'Add to list' }).click();
+		await page.locator('.item', { hasText: 'Sunscreen' }).waitFor();
+		await friend.goto(page.url());
+		await friend.locator('.item', { hasText: 'Sunscreen' }).getByRole('checkbox').check();
+		await friend.getByText('1 of 1 checked').waitFor();
+		await page.getByText('1 of 1 checked').waitFor({ timeout: 12000 });
+
+		// The friend sees none of the owner's personal records, and the link is spent.
+		await friend.getByLabel('Working in').selectOption({ label: 'Personal' });
+		await friend.getByRole('heading', { name: 'Dashboard' }).waitFor();
+		await friend.goto(`${BASE}/transactions`);
+		await friend.getByText('No transactions yet.').waitFor();
+		await friend.goto(`${BASE}/settings`);
+		await friend.goto(link);
+		await friend.getByText(/has been used, cancelled/).waitFor();
+
+		// Removed, the friend loses the group at once.
+		const groupUrl = await page.evaluate(() => `/groups/${sessionStorage.getItem('uangku.space')}`);
+		await visit(groupUrl);
+		page.once('dialog', (d) => d.accept());
+		await page.getByRole('button', { name: /^Remove budi/ }).click();
+		await page.getByRole('button', { name: /^Remove budi/ }).waitFor({ state: 'detached' });
+		await friend.goto(`${BASE}/groups`);
+		await friend.getByText('No groups yet.').waitFor();
+		await friend.context().close();
+
+		await page.getByLabel('Working in').selectOption({ label: 'Personal' });
+		await page.getByRole('heading', { name: 'Dashboard' }).waitFor();
+		await visit('/transactions');
+		assert.equal(await page.locator('.row', { hasText: 'Warung Made' }).count(), 0);
+	});
+
 	it('fits a 375px screen on every page without horizontal overflow', async () => {
 		await page.setViewportSize({ width: 375, height: 800 });
 		const titles = new Set();
@@ -455,7 +527,8 @@ describe('uangku web', () => {
 			'/settings',
 			'/scanner',
 			'/lists',
-			'/prices'
+			'/prices',
+			'/groups'
 		]) {
 			await visit(path);
 			await page.waitForLoadState('networkidle');
@@ -466,7 +539,7 @@ describe('uangku web', () => {
 			assert.equal(await page.locator('h1').count(), 1, `${path} has one h1`);
 			titles.add(await page.title());
 		}
-		assert.equal(titles.size, 10, 'every page has its own title');
+		assert.equal(titles.size, 11, 'every page has its own title');
 		await page.setViewportSize({ width: 1000, height: 800 });
 	});
 

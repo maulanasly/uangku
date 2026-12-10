@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
 };
 
@@ -61,22 +61,22 @@ fn clean(value: &str, field: &str) -> AppResult<String> {
     Ok(value.to_string())
 }
 
-async fn fetch(pool: &sqlx::SqlitePool, user_id: &str, id: &str) -> AppResult<Category> {
+async fn fetch(pool: &sqlx::SqlitePool, space_id: &str, id: &str) -> AppResult<Category> {
     sqlx::query_as::<_, Category>(
-        "SELECT id, name, icon, kind FROM categories WHERE user_id = ? AND id = ?",
+        "SELECT id, name, icon, kind FROM categories WHERE space_id = ? AND id = ?",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(id)
     .fetch_optional(pool)
     .await?
     .ok_or(AppError::NotFound("category"))
 }
 
-async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Category>>> {
+async fn list(State(state): State<AppState>, space: Space) -> AppResult<Json<Vec<Category>>> {
     let rows = sqlx::query_as::<_, Category>(
-        "SELECT id, name, icon, kind FROM categories WHERE user_id = ? ORDER BY kind, name",
+        "SELECT id, name, icon, kind FROM categories WHERE space_id = ? ORDER BY kind, name",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -84,7 +84,7 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<V
 
 async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Json(body): Json<NewCategory>,
 ) -> AppResult<(StatusCode, Json<Category>)> {
     let id = match body.id {
@@ -95,8 +95,8 @@ async fn create(
     let icon = clean(&body.icon, "icon")?;
     let kind = check_kind(body.kind.as_deref().unwrap_or("expense"))?;
 
-    sqlx::query("INSERT INTO categories (user_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)")
-        .bind(&user.id)
+    sqlx::query("INSERT INTO categories (space_id, id, name, icon, kind) VALUES (?, ?, ?, ?, ?)")
+        .bind(&space.id)
         .bind(&id)
         .bind(&name)
         .bind(&icon)
@@ -117,11 +117,11 @@ async fn create(
 
 async fn update(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
     Json(body): Json<CategoryPatch>,
 ) -> AppResult<Json<Category>> {
-    let mut current = fetch(&state.pool, &user.id, &id).await?;
+    let mut current = fetch(&state.pool, &space.id, &id).await?;
     if let Some(name) = body.name {
         current.name = clean(&name, "name")?;
     }
@@ -133,18 +133,18 @@ async fn update(
     }
 
     let mut tx = state.pool.begin().await?;
-    sqlx::query("UPDATE categories SET name = ?, icon = ?, kind = ? WHERE user_id = ? AND id = ?")
+    sqlx::query("UPDATE categories SET name = ?, icon = ?, kind = ? WHERE space_id = ? AND id = ?")
         .bind(&current.name)
         .bind(&current.icon)
         .bind(&current.kind)
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&id)
         .execute(&mut *tx)
         .await?;
     // Its transactions follow, so spending totals never include income or vice versa.
-    sqlx::query("UPDATE transactions SET type = ? WHERE user_id = ? AND category = ?")
+    sqlx::query("UPDATE transactions SET type = ? WHERE space_id = ? AND category = ?")
         .bind(&current.kind)
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&id)
         .execute(&mut *tx)
         .await?;
@@ -155,25 +155,26 @@ async fn update(
 
 async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
     // Report this explicitly: the raw foreign-key error is opaque, and the fix
     // (move or delete the spending first) is worth spelling out.
-    let in_use: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM transactions WHERE user_id = ? AND category = ? LIMIT 1")
-            .bind(&user.id)
-            .bind(&id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let in_use: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM transactions WHERE space_id = ? AND category = ? LIMIT 1",
+    )
+    .bind(&space.id)
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
     if in_use.is_some() {
         return Err(AppError::Conflict(
             "category is used by transactions; move or delete them first".into(),
         ));
     }
 
-    let result = sqlx::query("DELETE FROM categories WHERE user_id = ? AND id = ?")
-        .bind(&user.id)
+    let result = sqlx::query("DELETE FROM categories WHERE space_id = ? AND id = ?")
+        .bind(&space.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;

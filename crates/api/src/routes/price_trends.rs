@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
     receipt_enrich::{NO_MERCHANT, shop_name},
     routes::{
@@ -230,7 +230,7 @@ fn summarize(changes: Vec<Change>, recent_spend: f64, months: u32) -> Trends {
 
 async fn trends(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Query(params): Query<TrendsQuery>,
 ) -> AppResult<Json<Trends>> {
     let months = match params.months.unwrap_or(3) {
@@ -242,9 +242,9 @@ async fn trends(
         None => today(),
     };
     let windows = Windows::ending(last_day, months)?;
-    let matches = Matches::load(&state.pool, &user.id).await?;
+    let matches = Matches::load(&state.pool, &space.id).await?;
     let range = (windows.start.clone(), windows.end.clone());
-    let rows: Vec<_> = priced(lines(&state, &user.id, Some(range)).await?).collect();
+    let rows: Vec<_> = priced(lines(&state, &space.id, Some(range)).await?).collect();
     let recent_spend = rows
         .iter()
         .filter(|r| windows.recent(&r.date))

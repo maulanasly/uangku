@@ -7,6 +7,8 @@ export interface User {
 	email: string;
 	currency: string;
 	theme: ThemePreference;
+	/** Shown to other members of a group; empty uses the start of the email. */
+	displayName: string;
 }
 
 export type CategoryKind = 'expense' | 'income';
@@ -49,6 +51,8 @@ export interface Transaction {
 	note: string;
 	receiptImagePath: string | null;
 	type: TransactionType;
+	/** Who added it, for groups; null once their account is gone. */
+	addedBy: string | null;
 	items: TransactionItem[];
 }
 
@@ -292,4 +296,34 @@ export interface TransactionSummary {
 	received: number;
 	/** Newest first. `month` is `YYYY-MM`. */
 	months: { month: string; count: number; spent: number; received: number }[];
+}
+
+export interface Space {
+	id: string;
+	personal: boolean;
+	name: string;
+	/** Null for the personal space, which uses the account's currency. */
+	currency: string | null;
+	role: 'owner' | 'member';
+	memberCount: number;
+}
+
+export interface SpaceMember {
+	userId: string;
+	name: string;
+	role: 'owner' | 'member';
+	joinedAt: string;
+}
+
+export interface SpaceDetail extends Space {
+	members: SpaceMember[];
+	/** Unused invites; only the owner sees them. */
+	invites: { id: string; createdAt: string; expiresAt: string }[];
+}
+
+export interface InvitePreview {
+	spaceId: string;
+	name: string;
+	invitedBy: string | null;
+	alreadyMember: boolean;
 }

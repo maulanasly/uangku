@@ -8,6 +8,7 @@ use serde_json::json;
 #[derive(Debug)]
 pub enum AppError {
     Unauthorized(String),
+    Forbidden(&'static str),
     ServiceUnavailable(String),
     BadGateway(String),
     UnsupportedMediaType(String),
@@ -48,6 +49,7 @@ impl IntoResponse for AppError {
         };
         let (status, code, message) = match self {
             Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
+            Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message.to_string()),
             Self::UnsupportedMediaType(message) => (
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",

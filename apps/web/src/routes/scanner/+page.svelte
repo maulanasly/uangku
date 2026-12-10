@@ -105,6 +105,7 @@
 			note: '',
 			receiptImagePath: null,
 			type: 'expense',
+			addedBy: null,
 			items: items.map((item, index) => ({
 				id: `draft-${index}`,
 				transactionId: 'draft',

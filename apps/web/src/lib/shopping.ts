@@ -82,6 +82,7 @@ export function expenseDraft(
 		note: '',
 		receiptImagePath: null,
 		type: 'expense',
+		addedBy: null,
 		items: checked.map((item, index) => ({
 			id: `draft-${index}`,
 			transactionId: 'draft',

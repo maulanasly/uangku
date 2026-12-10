@@ -41,7 +41,7 @@ class AuthState {
 		return this.user;
 	}
 
-	async updatePreferences(patch: Partial<Pick<User, 'currency' | 'theme'>>) {
+	async updatePreferences(patch: Partial<Pick<User, 'currency' | 'theme' | 'displayName'>>) {
 		this.user = await api.updatePreferences(patch);
 		return this.user;
 	}

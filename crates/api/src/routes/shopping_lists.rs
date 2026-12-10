@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::Space,
     error::{AppError, AppResult},
     routes::transactions::{self, Transaction, TransactionInput},
 };
@@ -32,8 +32,8 @@ macro_rules! summary_select {
      COALESCE(SUM(i.checked), 0) AS checked_count, \
      COALESCE(SUM(i.total), 0.0) AS estimated_total \
      FROM shopping_lists l \
-     LEFT JOIN shopping_list_items i ON i.user_id = l.user_id AND i.list_id = l.id \
-     WHERE l.user_id = ?"
+     LEFT JOIN shopping_list_items i ON i.space_id = l.space_id AND i.list_id = l.id \
+     WHERE l.space_id = ?"
     };
 }
 
@@ -211,33 +211,33 @@ fn validate_item(item: ItemInput) -> AppResult<ValidItem> {
     })
 }
 
-async fn summary(pool: &SqlitePool, user_id: &str, id: &str) -> AppResult<ListSummary> {
+async fn summary(pool: &SqlitePool, space_id: &str, id: &str) -> AppResult<ListSummary> {
     sqlx::query_as::<_, ListSummary>(concat!(summary_select!(), " AND l.id = ? GROUP BY l.id"))
-        .bind(user_id)
+        .bind(space_id)
         .bind(id)
         .fetch_optional(pool)
         .await?
         .ok_or(AppError::NotFound("shopping list"))
 }
 
-async fn detail(pool: &SqlitePool, user_id: &str, id: &str) -> AppResult<ListDetail> {
-    let summary = summary(pool, user_id, id).await?;
+async fn detail(pool: &SqlitePool, space_id: &str, id: &str) -> AppResult<ListDetail> {
+    let summary = summary(pool, space_id, id).await?;
     let items = sqlx::query_as::<_, ListItem>(
         "SELECT id, name, quantity, unit_price, total, checked, position \
-         FROM shopping_list_items WHERE user_id = ? AND list_id = ? \
+         FROM shopping_list_items WHERE space_id = ? AND list_id = ? \
          ORDER BY position, id",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(id)
     .fetch_all(pool)
     .await?;
     Ok(ListDetail { summary, items })
 }
 
-async fn ensure_list(conn: &mut SqliteConnection, user_id: &str, id: &str) -> AppResult<()> {
+async fn ensure_list(conn: &mut SqliteConnection, space_id: &str, id: &str) -> AppResult<()> {
     let found: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM shopping_lists WHERE user_id = ? AND id = ?")
-            .bind(user_id)
+        sqlx::query_scalar("SELECT 1 FROM shopping_lists WHERE space_id = ? AND id = ?")
+            .bind(space_id)
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
@@ -246,7 +246,7 @@ async fn ensure_list(conn: &mut SqliteConnection, user_id: &str, id: &str) -> Ap
 
 async fn insert_items(
     conn: &mut SqliteConnection,
-    user_id: &str,
+    space_id: &str,
     list_id: &str,
     items: Vec<ItemInput>,
 ) -> AppResult<()> {
@@ -261,19 +261,19 @@ async fn insert_items(
         .collect::<AppResult<Vec<_>>>()?;
     let next: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position) + 1, 0) FROM shopping_list_items \
-         WHERE user_id = ? AND list_id = ?",
+         WHERE space_id = ? AND list_id = ?",
     )
-    .bind(user_id)
+    .bind(space_id)
     .bind(list_id)
     .fetch_one(&mut *conn)
     .await?;
     for (offset, item) in items.into_iter().enumerate() {
         sqlx::query(
             "INSERT INTO shopping_list_items \
-             (user_id, id, list_id, name, quantity, unit_price, total, checked, position) \
+             (space_id, id, list_id, name, quantity, unit_price, total, checked, position) \
              VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
         )
-        .bind(user_id)
+        .bind(space_id)
         .bind(Uuid::new_v4().to_string())
         .bind(list_id)
         .bind(&item.name)
@@ -287,13 +287,13 @@ async fn insert_items(
     Ok(())
 }
 
-async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<ListSummary>>> {
+async fn list(State(state): State<AppState>, space: Space) -> AppResult<Json<Vec<ListSummary>>> {
     // Open lists first, then newest; the same order the Flutter screen uses by date.
     let rows = sqlx::query_as::<_, ListSummary>(concat!(
         summary_select!(),
         " GROUP BY l.id ORDER BY l.completed ASC, l.date DESC, l.id"
     ))
-    .bind(&user.id)
+    .bind(&space.id)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
@@ -301,67 +301,67 @@ async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<V
 
 async fn show(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
 ) -> AppResult<Json<ListDetail>> {
-    Ok(Json(detail(&state.pool, &user.id, &id).await?))
+    Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
 async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Json(body): Json<NewList>,
 ) -> AppResult<(StatusCode, Json<ListDetail>)> {
     let name = clean_name(&body.name, "name")?;
     let id = Uuid::new_v4().to_string();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO shopping_lists (user_id, id, name, date, completed) VALUES (?, ?, ?, ?, 0)",
+        "INSERT INTO shopping_lists (space_id, id, name, date, completed) VALUES (?, ?, ?, ?, 0)",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&id)
     .bind(&name)
     .bind(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
     .execute(&mut *tx)
     .await?;
-    insert_items(&mut tx, &user.id, &id, body.items).await?;
+    insert_items(&mut tx, &space.id, &id, body.items).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&state.pool, &user.id, &id).await?),
+        Json(detail(&state.pool, &space.id, &id).await?),
     ))
 }
 
 async fn update(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
     Json(body): Json<ListPatch>,
 ) -> AppResult<Json<ListDetail>> {
-    let current = summary(&state.pool, &user.id, &id).await?;
+    let current = summary(&state.pool, &space.id, &id).await?;
     let name = match body.name {
         Some(name) => clean_name(&name, "name")?,
         None => current.name,
     };
     let completed = body.completed.unwrap_or(current.completed);
-    sqlx::query("UPDATE shopping_lists SET name = ?, completed = ? WHERE user_id = ? AND id = ?")
+    sqlx::query("UPDATE shopping_lists SET name = ?, completed = ? WHERE space_id = ? AND id = ?")
         .bind(&name)
         .bind(completed)
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;
-    Ok(Json(detail(&state.pool, &user.id, &id).await?))
+    Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
 async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
     // Items go with it through the composite foreign key's cascade.
-    let result = sqlx::query("DELETE FROM shopping_lists WHERE user_id = ? AND id = ?")
-        .bind(&user.id)
+    let result = sqlx::query("DELETE FROM shopping_lists WHERE space_id = ? AND id = ?")
+        .bind(&space.id)
         .bind(&id)
         .execute(&state.pool)
         .await?;
@@ -373,7 +373,7 @@ async fn remove(
 
 async fn add_items(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
     Json(body): Json<NewItems>,
 ) -> AppResult<(StatusCode, Json<ListDetail>)> {
@@ -381,26 +381,26 @@ async fn add_items(
         return Err(AppError::validation("send at least one item"));
     }
     let mut tx = state.pool.begin().await?;
-    ensure_list(&mut tx, &user.id, &id).await?;
-    insert_items(&mut tx, &user.id, &id, body.items).await?;
+    ensure_list(&mut tx, &space.id, &id).await?;
+    insert_items(&mut tx, &space.id, &id, body.items).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&state.pool, &user.id, &id).await?),
+        Json(detail(&state.pool, &space.id, &id).await?),
     ))
 }
 
 async fn update_item(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path((id, item_id)): Path<(String, String)>,
     Json(body): Json<ItemPatch>,
 ) -> AppResult<Json<ListDetail>> {
     let current = sqlx::query_as::<_, ListItem>(
         "SELECT id, name, quantity, unit_price, total, checked, position \
-         FROM shopping_list_items WHERE user_id = ? AND list_id = ? AND id = ?",
+         FROM shopping_list_items WHERE space_id = ? AND list_id = ? AND id = ?",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&id)
     .bind(&item_id)
     .fetch_optional(&state.pool)
@@ -425,44 +425,45 @@ async fn update_item(
 
     sqlx::query(
         "UPDATE shopping_list_items SET name = ?, quantity = ?, unit_price = ?, total = ?, \
-         checked = ? WHERE user_id = ? AND list_id = ? AND id = ?",
+         checked = ? WHERE space_id = ? AND list_id = ? AND id = ?",
     )
     .bind(&name)
     .bind(quantity)
     .bind(unit_price)
     .bind(total)
     .bind(checked)
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&id)
     .bind(&item_id)
     .execute(&state.pool)
     .await?;
-    Ok(Json(detail(&state.pool, &user.id, &id).await?))
+    Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
 async fn remove_item(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path((id, item_id)): Path<(String, String)>,
 ) -> AppResult<Json<ListDetail>> {
-    let result =
-        sqlx::query("DELETE FROM shopping_list_items WHERE user_id = ? AND list_id = ? AND id = ?")
-            .bind(&user.id)
-            .bind(&id)
-            .bind(&item_id)
-            .execute(&state.pool)
-            .await?;
+    let result = sqlx::query(
+        "DELETE FROM shopping_list_items WHERE space_id = ? AND list_id = ? AND id = ?",
+    )
+    .bind(&space.id)
+    .bind(&id)
+    .bind(&item_id)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("shopping list item"));
     }
-    Ok(Json(detail(&state.pool, &user.id, &id).await?))
+    Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
 /// Saves the expense, removes the bought items, and completes the list once it is
 /// empty, all or nothing.
 async fn checkout(
     State(state): State<AppState>,
-    user: AuthUser,
+    space: Space,
     Path(id): Path<String>,
     Json(body): Json<Checkout>,
 ) -> AppResult<(StatusCode, Json<CheckoutResult>)> {
@@ -470,13 +471,13 @@ async fn checkout(
         return Err(AppError::validation("tick at least one item to buy"));
     }
     let mut tx = state.pool.begin().await?;
-    ensure_list(&mut tx, &user.id, &id).await?;
+    ensure_list(&mut tx, &space.id, &id).await?;
 
     for item_id in &body.item_ids {
         let result = sqlx::query(
-            "DELETE FROM shopping_list_items WHERE user_id = ? AND list_id = ? AND id = ?",
+            "DELETE FROM shopping_list_items WHERE space_id = ? AND list_id = ? AND id = ?",
         )
-        .bind(&user.id)
+        .bind(&space.id)
         .bind(&id)
         .bind(item_id)
         .execute(&mut *tx)
@@ -489,18 +490,18 @@ async fn checkout(
         }
     }
 
-    let transaction_id = transactions::insert(&mut tx, &user.id, body.transaction).await?;
+    let transaction_id = transactions::insert(&mut tx, &space, body.transaction).await?;
 
     let remaining: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM shopping_list_items WHERE user_id = ? AND list_id = ?",
+        "SELECT COUNT(*) FROM shopping_list_items WHERE space_id = ? AND list_id = ?",
     )
-    .bind(&user.id)
+    .bind(&space.id)
     .bind(&id)
     .fetch_one(&mut *tx)
     .await?;
     if remaining == 0 {
-        sqlx::query("UPDATE shopping_lists SET completed = 1 WHERE user_id = ? AND id = ?")
-            .bind(&user.id)
+        sqlx::query("UPDATE shopping_lists SET completed = 1 WHERE space_id = ? AND id = ?")
+            .bind(&space.id)
             .bind(&id)
             .execute(&mut *tx)
             .await?;
@@ -510,8 +511,8 @@ async fn checkout(
     Ok((
         StatusCode::CREATED,
         Json(CheckoutResult {
-            transaction: transactions::fetch(&state.pool, &user.id, &transaction_id).await?,
-            list: detail(&state.pool, &user.id, &id).await?,
+            transaction: transactions::fetch(&state.pool, &space.id, &transaction_id).await?,
+            list: detail(&state.pool, &space.id, &id).await?,
         }),
     ))
 }
