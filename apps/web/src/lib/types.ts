@@ -9,6 +9,19 @@ export interface User {
 	theme: ThemePreference;
 	/** Shown to other members of a group; empty uses the start of the email. */
 	displayName: string;
+	/** Nothing works but confirming the email until that is done. */
+	needsVerification: boolean;
+}
+
+/** How the API answers a sign-in; the token goes with every change. */
+export interface SignedIn extends User {
+	csrfToken: string;
+}
+
+export interface AuthConfig {
+	openRegistration: boolean;
+	/** Whether a forgotten password can be reset by email. */
+	sendsEmail: boolean;
 }
 
 export type CategoryKind = 'expense' | 'income';

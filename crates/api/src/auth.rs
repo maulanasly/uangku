@@ -6,7 +6,7 @@ use argon2::{
 };
 use axum::{
     extract::FromRequestParts,
-    http::{header, request::Parts},
+    http::{Method, header, request::Parts},
 };
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,7 @@ const SESSION_DAYS: i64 = 30;
 pub const MIN_PASSWORD_LEN: usize = 10;
 const MAX_PASSWORD_LEN: usize = 256;
 
+/// A signed-in account with a confirmed email.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub id: String,
@@ -50,7 +51,7 @@ pub fn normalize_email(email: &str) -> Result<String, AppError> {
         && email.matches('@').count() == 1
         && !email.starts_with('@')
         && !email.ends_with('@')
-        && !email.contains(' ')
+        && !email.chars().any(|c| c.is_whitespace() || c.is_control())
         && email.split('@').nth(1).is_some_and(|d| d.contains('.'));
     if !valid {
         return Err(AppError::validation("email is not valid"));
@@ -117,7 +118,8 @@ pub async fn seed_categories(
     Ok(())
 }
 
-/// Creates an account with its personal space and default categories.
+/// Creates an account with its personal space and default categories. Its email is not
+/// confirmed yet.
 pub async fn create_user(
     conn: &mut SqliteConnection,
     email: &str,
@@ -159,23 +161,97 @@ pub async fn create_user(
     Ok(id)
 }
 
+/// Replaces a password, ends every session, and cancels links already sent by email.
+pub async fn replace_password(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    password_hash: &str,
+) -> Result<(), sqlx::Error> {
+    for statement in [
+        "DELETE FROM sessions WHERE user_id = ?",
+        "DELETE FROM email_tokens WHERE user_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(password_hash)
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn mark_verified(conn: &mut SqliteConnection, user_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?")
+        .bind(Utc::now().to_rfc3339())
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum EmailLink {
+    Verify,
+    Reset,
+}
+
+impl EmailLink {
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Verify => "verify",
+            Self::Reset => "reset",
+        }
+    }
+
+    fn lasts(self) -> Duration {
+        match self {
+            Self::Verify => Duration::hours(24),
+            Self::Reset => Duration::hours(1),
+        }
+    }
+}
+
+/// The secret for a link to the account's current address; only its hash is kept.
+pub async fn new_email_token(
+    pool: &SqlitePool,
+    user_id: &str,
+    link: EmailLink,
+) -> Result<String, sqlx::Error> {
+    let token = new_token();
+    let now = Utc::now();
+    sqlx::query("DELETE FROM email_tokens WHERE expires_at < ?")
+        .bind(now.to_rfc3339())
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at) \
+         SELECT ?, id, ?, email, ? FROM users WHERE id = ?",
+    )
+    .bind(hash_token(&token))
+    .bind(link.purpose())
+    .bind((now + link.lasts()).to_rfc3339())
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(token)
+}
+
 /// Replaces a password and signs the account out everywhere.
 pub async fn set_password(pool: &SqlitePool, email: &str, password: &str) -> Result<(), AppError> {
     let email = normalize_email(email)?;
     check_password(password)?;
     let password_hash = hash_password(password)?;
     let mut tx = pool.begin().await?;
-    let id: String =
-        sqlx::query_scalar("UPDATE users SET password_hash = ? WHERE email = ? RETURNING id")
-            .bind(&password_hash)
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(AppError::NotFound("account"))?;
-    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
+    let id: String = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("account"))?;
+    replace_password(&mut tx, &id, &password_hash).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -223,43 +299,103 @@ pub fn clear_cookie() -> String {
     format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 
-/// Extracts a bearer token from `Authorization` or the session cookie.
-pub fn token_from_parts(parts: &Parts) -> Option<String> {
-    if let Some(value) = parts
-        .headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    {
-        let token = value.trim();
-        if !token.is_empty() {
-            return Some(token.to_string());
-        }
-    }
+/// Header proving a change came from the app's own page.
+pub const CSRF_HEADER: &str = "x-csrf-token";
 
-    parts
-        .headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|pair| pair.trim().strip_prefix(&format!("{SESSION_COOKIE}=")))
-        .next()
-        .map(str::to_string)
+/// The value [`CSRF_HEADER`] must carry for a session. Derived from the session's secret,
+/// so there is nothing to store, and only a page that can read our answers can learn it.
+pub fn csrf_token(session_token: &str) -> String {
+    hash_token(&format!("csrf:{session_token}"))
 }
 
-pub async fn user_for_token(pool: &SqlitePool, token: &str) -> Option<AuthUser> {
-    sqlx::query_as::<_, (String, String)>(
-        "SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.token_hash = ? AND s.expires_at > ?",
-    )
-    .bind(hash_token(token))
-    .bind(Utc::now().to_rfc3339())
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .map(|(id, email)| AuthUser { id, email })
+/// Where the session token came from. Browsers attach cookies to requests other sites
+/// start; nothing but our own code sets `Authorization`.
+pub enum SessionToken {
+    Bearer(String),
+    Cookie(String),
+}
+
+impl SessionToken {
+    pub fn from_parts(parts: &Parts) -> Option<Self> {
+        if let Some(value) = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+        {
+            let token = value.trim();
+            if !token.is_empty() {
+                return Some(Self::Bearer(token.to_string()));
+            }
+        }
+
+        parts
+            .headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .filter_map(|pair| pair.trim().strip_prefix(&format!("{SESSION_COOKIE}=")))
+            .next()
+            .map(|token| Self::Cookie(token.to_string()))
+    }
+
+    pub fn secret(&self) -> &str {
+        match self {
+            Self::Bearer(token) | Self::Cookie(token) => token,
+        }
+    }
+}
+
+/// A signed-in account, whose email may not be confirmed yet. Only for the handful of
+/// endpoints that get someone from there to a confirmed account; everything else takes
+/// [`AuthUser`] or [`Space`].
+///
+/// Every extractor builds on this one, so it is also the one place that checks
+/// [`CSRF_HEADER`] on requests that change something.
+#[derive(Debug, Clone)]
+pub struct SessionUser {
+    pub id: String,
+    pub email: String,
+    pub verified: bool,
+    pub csrf_token: String,
+}
+
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = SessionToken::from_parts(parts)
+            .ok_or_else(|| AppError::Unauthorized("authentication required".into()))?;
+        let (id, email, verified): (String, String, bool) = sqlx::query_as(
+            "SELECT u.id, u.email, u.email_verified_at IS NOT NULL \
+             FROM sessions s JOIN users u ON u.id = s.user_id \
+             WHERE s.token_hash = ? AND s.expires_at > ?",
+        )
+        .bind(hash_token(token.secret()))
+        .bind(Utc::now().to_rfc3339())
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("session is invalid or expired".into()))?;
+
+        let csrf_token = csrf_token(token.secret());
+        let reads = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
+        if !reads && matches!(token, SessionToken::Cookie(_)) {
+            let sent = parts.headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok());
+            if sent != Some(csrf_token.as_str()) {
+                return Err(AppError::Csrf);
+            }
+        }
+        Ok(Self {
+            id,
+            email,
+            verified,
+            csrf_token,
+        })
+    }
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -269,11 +405,15 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = token_from_parts(parts)
-            .ok_or_else(|| AppError::Unauthorized("authentication required".into()))?;
-        user_for_token(&state.pool, &token)
-            .await
-            .ok_or_else(|| AppError::Unauthorized("session is invalid or expired".into()))
+        let session = SessionUser::from_request_parts(parts, state).await?;
+        // Without email there is no way to confirm an address, so nobody is asked to.
+        if state.mail.is_some() && !session.verified {
+            return Err(AppError::EmailUnverified);
+        }
+        Ok(Self {
+            id: session.id,
+            email: session.email,
+        })
     }
 }
 

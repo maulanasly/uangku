@@ -42,8 +42,9 @@ systemd-ask-password "Password (10 or more characters):" | sudo -u uangku \
   /opt/uangku/uangku-api --add-user you@example.com
 ```
 
-Everyone else joins through a group invite link. If someone forgets their password, run the
-same command with `--set-password`; it also signs them out everywhere.
+Everyone else joins through a group invite link. With email set up
+(3a) they can reset a forgotten password themselves; without it, run the same command with
+`--set-password`, which also signs them out everywhere.
 
 To bring your data from another machine instead, copy its database over **before** the first
 start, and skip `--add-user`:
@@ -83,6 +84,29 @@ deployments do not need it. Never set `UANGKU_SECURE_COOKIES=0` in production.
 The unit sets `UANGKU_TRUST_PROXY=1` because Caddy sits in front and overwrites
 `X-Forwarded-For`. If you expose the API without a proxy, remove that line: otherwise a
 client can send a fake header and bypass the login rate limit.
+
+## 3a. Email
+
+Needed for confirming addresses and resetting passwords. Any SMTP provider works. Many VPS
+hosts block ports 25 and 465, so prefer 587, or 2525 if your provider offers it.
+
+```bash
+install -d -m 0700 /etc/uangku
+install -m 0600 /dev/null /etc/uangku/env
+nano /etc/uangku/env
+#   UANGKU_SMTP_URL=smtp://USER:PASSWORD@smtp.example.com:587?tls=required
+#   UANGKU_MAIL_FROM=Uangku <uangku@example.com>
+#   UANGKU_PUBLIC_URL=https://uangku.example.com
+systemd-run --pipe --wait --collect -p EnvironmentFile=/etc/uangku/env \
+  /opt/uangku/uangku-api --test-email you@example.com
+systemctl restart uangku
+```
+
+Percent-encode symbols in the user and password (`@` is `%40`), and write each `%` twice if
+you move this into the unit file itself. Set up SPF and DKIM with the provider for the
+sender's domain, or messages land in spam.
+
+Once email is on, new accounts must confirm their address. Existing ones count as confirmed.
 
 ## 3b. Receipt OCR sidecar (optional but recommended)
 
@@ -196,7 +220,6 @@ step above provides.
 
 ## Known gaps
 
-Sign-ups are by invitation (`UANGKU_REGISTRATION=invite` in the unit). There is no email
-verification, no password reset by email (use `--set-password`), and no CSRF token: the
-session cookie is `SameSite=Lax` and the API takes JSON only. See WEB-066 to WEB-068 in
-`docs/web-backlog.md` before opening sign-ups to everyone.
+Sign-ups are by invitation (`UANGKU_REGISTRATION=invite` in the unit). To let anyone sign
+up, set up email first, then change it to `open`. Nothing removes accounts that never
+confirm their email, and a confirmed address cannot be changed (ADR-0011).

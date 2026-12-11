@@ -19,6 +19,7 @@ on a small VPS.
 - [ADR-0006: Local OCR first, vision model as fallback](adr/0006-local-ocr-with-llm-fallback.md)
 - [ADR-0007: Capture receipt scans as training data](adr/0007-capture-receipt-scans-for-training.md)
 - [ADR-0008: Web-only receipt clean-up, Dart port deferred](adr/0008-web-only-receipt-cleanup.md)
+- [ADR-0011: Account email and CSRF tokens](adr/0011-account-email-and-csrf.md)
 - [ADR-0010: Groups as shared spaces](adr/0010-groups-as-spaces.md)
 - [ADR-0009: Item identity for price trends (web only)](adr/0009-item-identity-for-price-trends.md)
 

@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import '../app.css';
+	import { keepDestination } from '#lib/after-verify.js';
 	import { auth } from '#lib/auth.svelte.js';
 	import { spaces } from '#lib/spaces.svelte.js';
 	import type { LayoutProps } from './$types';
@@ -22,7 +23,10 @@
 		[link.href, ...link.also].some((p) => path === p || path.startsWith(`${p}/`));
 
 	const path = $derived(page.url.pathname);
-	const isPublic = $derived(path === '/login' || path === '/register');
+	/** Pages for someone who is signed out, and only then. */
+	const signsIn = $derived(path === '/login' || path === '/register');
+	const isPublic = $derived(signsIn || path === '/forgot' || path === '/reset');
+	const unconfirmed = $derived(auth.user?.needsVerification === true);
 	let signingOut = $state(false);
 
 	$effect(() => {
@@ -44,12 +48,18 @@
 	});
 
 	$effect(() => {
-		if (isPublic && auth.user !== null)
+		if (signsIn && auth.user !== null)
 			goto(page.url.searchParams.get('next') || '/dashboard', { replace: true });
 	});
 
+	$effect(() => {
+		if (!unconfirmed || isPublic || path === '/verify') return;
+		keepDestination(`${page.url.pathname}${page.url.search}${page.url.hash}`);
+		goto('/verify', { replace: true });
+	});
+
 	// Groups belong to the account: load them on sign-in, forget them on sign-out.
-	const userId = $derived(auth.user?.id ?? null);
+	const userId = $derived(auth.user && !unconfirmed ? auth.user.id : null);
 	$effect(() => {
 		const id = userId;
 		const ready = !auth.loading;
@@ -75,7 +85,7 @@
 	}
 </script>
 
-{#if isPublic}
+{#if isPublic || (path === '/verify' && auth.user !== null)}
 	<main class="standalone">
 		<p class="product">
 			<span class="brand">Uangku</span>
@@ -87,6 +97,8 @@
 	<div class="shell"><p class="muted">Checking your session…</p></div>
 {:else if auth.user === null}
 	<div class="shell"><p class="muted">Taking you to sign in…</p></div>
+{:else if unconfirmed}
+	<div class="shell"><p class="muted">Taking you to confirm your email…</p></div>
 {:else if !spaces.loaded}
 	<div class="shell"><p class="muted">Loading your records…</p></div>
 {:else}

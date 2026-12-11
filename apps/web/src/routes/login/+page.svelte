@@ -27,7 +27,7 @@
 
 <svelte:head><title>Sign in · Uangku</title></svelte:head>
 
-<div class="card">
+<div class="card account">
 	<h1>Sign in</h1>
 	<form onsubmit={submit}>
 		<label>
@@ -45,32 +45,6 @@
 			{submitting ? 'Signing in…' : 'Sign in'}
 		</button>
 	</form>
+	<p class="muted switch"><a href="/forgot">Forgot your password?</a></p>
 	<p class="muted switch">No account? <a href={`/register${page.url.search}`}>Create one</a></p>
 </div>
-
-<style>
-	h1 {
-		margin: 0 0 1rem;
-	}
-
-	form {
-		display: grid;
-		gap: 0.75rem;
-	}
-
-	label {
-		display: grid;
-		gap: 0.25rem;
-		font-size: 0.875rem;
-		color: var(--muted);
-	}
-
-	label :global(input) {
-		color: var(--text);
-	}
-
-	.switch {
-		margin: 1rem 0 0;
-		font-size: 0.875rem;
-	}
-</style>

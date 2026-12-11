@@ -41,6 +41,27 @@ class AuthState {
 		return this.user;
 	}
 
+	async refresh() {
+		this.user = await api.me();
+		return this.user;
+	}
+
+	async verifyEmail(token: string) {
+		this.user = await api.verifyEmail(token);
+		return this.user;
+	}
+
+	async changeEmail(email: string) {
+		this.user = await api.changeEmail(email);
+		return this.user;
+	}
+
+	async resetPassword(token: string, password: string) {
+		this.user = await api.resetPassword(token, password);
+		this.checked = true;
+		return this.user;
+	}
+
 	async updatePreferences(patch: Partial<Pick<User, 'currency' | 'theme' | 'displayName'>>) {
 		this.user = await api.updatePreferences(patch);
 		return this.user;

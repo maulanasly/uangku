@@ -13,6 +13,7 @@ OCR_VENV  := $(OCR_DIR)/.venv
 API_BIN   := $(API_DIR)/target/release/uangku-api
 # Throwaway database for the click-through, never the real one.
 E2E_DB    := /tmp/uangku-e2e.sqlite
+E2E_MAIL  := /tmp/uangku-e2e-mail
 
 .PHONY: help install install-api install-web install-ocr \
         dev dev-api dev-web dev-ocr \
@@ -78,16 +79,17 @@ e2e: build-web ## Browser click-through against the embedded binary
 	cd $(API_DIR) && cargo build --features embed-web
 	@set -e; \
 	cd $(API_DIR); \
-	rm -f $(E2E_DB) $(E2E_DB)-wal $(E2E_DB)-shm; \
+	rm -f $(E2E_DB) $(E2E_DB)-wal $(E2E_DB)-shm; rm -rf $(E2E_MAIL); \
 	UANGKU_DATABASE_URL=sqlite://$(E2E_DB) \
 	UANGKU_SECURE_COOKIES=0 \
+	UANGKU_MAIL_DIR=$(E2E_MAIL) UANGKU_PUBLIC_URL=http://127.0.0.1:8080 \
 	UANGKU_OCR_PROVIDER=fixture \
 	UANGKU_OCR_FIXTURE_FILE=tests/fixtures/receipts/text/lawson_qris.txt \
 	./target/debug/uangku-api >/tmp/uangku-e2e-api.log 2>&1 & \
 	api_pid=$$!; \
 	trap 'kill $$api_pid 2>/dev/null || true; wait $$api_pid 2>/dev/null || true' EXIT INT TERM; \
 	for _ in $$(seq 1 30); do curl -fsS http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done; \
-	cd ../../$(WEB_DIR) && BASE=http://127.0.0.1:8080 npm run e2e
+	cd ../../$(WEB_DIR) && BASE=http://127.0.0.1:8080 MAIL_DIR=$(E2E_MAIL) npm run e2e
 
 build: build-embed ## Build the single deployable binary
 

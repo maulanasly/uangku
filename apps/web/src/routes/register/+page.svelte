@@ -50,7 +50,7 @@
 
 <svelte:head><title>Create account · Uangku</title></svelte:head>
 
-<div class="card">
+<div class="card account">
 	<h1>Create account</h1>
 	{#if !open && !invite}
 		<p>
@@ -99,31 +99,3 @@
 	{/if}
 	<p class="muted switch">Already have an account? <a href={`/login${page.url.search}`}>Sign in</a></p>
 </div>
-
-<style>
-	h1 {
-		margin: 0 0 1rem;
-	}
-
-	form {
-		display: grid;
-		gap: 0.75rem;
-	}
-
-	label,
-	.field {
-		display: grid;
-		gap: 0.25rem;
-		font-size: 0.875rem;
-		color: var(--muted);
-	}
-
-	.hint {
-		font-size: 0.8rem;
-	}
-
-	.switch {
-		margin: 1rem 0 0;
-		font-size: 0.875rem;
-	}
-</style>

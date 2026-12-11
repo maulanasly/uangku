@@ -1,5 +1,7 @@
 import { spaceId } from './space-id.js';
 import type {
+	AuthConfig,
+	SignedIn,
 	InvitePreview,
 	Space,
 	SpaceDetail,
@@ -59,15 +61,32 @@ export function createApi(
 		return id ? { 'x-space-id': id } : {};
 	};
 
-	async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+	// Proof that a change comes from this page, and whose session it belongs to.
+	let csrf: string | null = null;
+	let account: string | null = null;
+
+	function remember({ csrfToken, ...user }: SignedIn): User {
+		csrf = csrfToken;
+		account = user.id;
+		return user;
+	}
+
+	async function send<T>(
+		method: string,
+		path: string,
+		headers: Record<string, string>,
+		body: BodyInit | undefined,
+		retry = true
+	): Promise<T> {
 		const response = await fetchFn(`${base}${path}`, {
 			method,
 			credentials: 'include',
 			headers: {
 				...inSpace(),
-				...(body === undefined ? {} : { 'content-type': 'application/json' })
+				...headers,
+				...(csrf === null || method === 'GET' ? {} : { 'x-csrf-token': csrf })
 			},
-			body: body === undefined ? undefined : JSON.stringify(body)
+			body
 		});
 
 		if (response.status === 204) return undefined as T;
@@ -76,6 +95,21 @@ export function createApi(
 		const data = text ? JSON.parse(text) : null;
 		if (!response.ok) {
 			const error = data?.error;
+			if (error?.code === 'csrf' && retry) {
+				// Another tab started a new session. Carry on if it is the same person, but
+				// never write into the account of someone else.
+				const before = account;
+				const now = await send<SignedIn>('GET', '/api/auth/me', {}, undefined, false);
+				if (before !== null && now.id !== before) {
+					throw new ApiError(
+						response.status,
+						'other_account',
+						'Another account signed in from a different tab. Reload this page'
+					);
+				}
+				remember(now);
+				return send<T>(method, path, headers, body, false);
+			}
 			throw new ApiError(
 				response.status,
 				error?.code ?? 'unknown',
@@ -85,15 +119,32 @@ export function createApi(
 		return data as T;
 	}
 
+	function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+		return body === undefined
+			? send<T>(method, path, {}, undefined)
+			: send<T>(method, path, { 'content-type': 'application/json' }, JSON.stringify(body));
+	}
+
+	const signedIn = async (answer: Promise<SignedIn>) => remember(await answer);
+
 	return {
-		me: () => request<User>('GET', '/api/auth/me'),
-		authConfig: () => request<{ openRegistration: boolean }>('GET', '/api/auth/config'),
+		me: () => signedIn(request('GET', '/api/auth/me')),
+		authConfig: () => request<AuthConfig>('GET', '/api/auth/config'),
 		/** `invite` is a group invite token, required when sign-ups are by invitation. */
 		register: (email: string, password: string, currency?: string, invite?: string) =>
-			request<User>('POST', '/api/auth/register', { email, password, currency, invite }),
+			signedIn(request('POST', '/api/auth/register', { email, password, currency, invite })),
 		login: (email: string, password: string) =>
-			request<User>('POST', '/api/auth/login', { email, password }),
+			signedIn(request('POST', '/api/auth/login', { email, password })),
 		logout: () => request<void>('POST', '/api/auth/logout'),
+		verifyEmail: (token: string) => request<User>('POST', '/api/auth/verify', { token }),
+		resendConfirmation: () => request<void>('POST', '/api/auth/verify/resend'),
+		/** Corrects the address of an account that has not confirmed one yet. */
+		changeEmail: (email: string) => request<User>('POST', '/api/auth/verify/email', { email }),
+		forgotPassword: (email: string) =>
+			request<void>('POST', '/api/auth/password/forgot', { email }),
+		/** Replaces the password and signs in. */
+		resetPassword: (token: string, password: string) =>
+			signedIn(request('POST', '/api/auth/password/reset', { token, password })),
 		updatePreferences: (patch: Partial<Pick<User, 'currency' | 'theme' | 'displayName'>>) =>
 			request<User>('PATCH', '/api/auth/me', patch),
 
@@ -208,30 +259,14 @@ export function createApi(
 			),
 
 		/** `purpose: 'list'` reads a shopping list photo; it is never kept as receipt training data. */
-		parseReceipt: async (
+		parseReceipt: (
 			file: File,
 			purpose: 'receipt' | 'list' = 'receipt'
 		): Promise<ReceiptParseResult> => {
 			const form = new FormData();
 			if (purpose === 'list') form.set('purpose', 'list');
 			form.set('image', file, file.name || 'receipt.jpg');
-			const response = await fetchFn(`${base}/api/receipts/parse`, {
-				method: 'POST',
-				credentials: 'include',
-				headers: inSpace(),
-				body: form
-			});
-			const text = await response.text();
-			const data = text ? JSON.parse(text) : null;
-			if (!response.ok) {
-				const error = data?.error;
-				throw new ApiError(
-					response.status,
-					error?.code ?? 'unknown',
-					error?.message ?? `Request failed (${response.status})`
-				);
-			}
-			return data as ReceiptParseResult;
+			return send<ReceiptParseResult>('POST', '/api/receipts/parse', {}, form);
 		},
 
 		spending: (from: string, to: string) =>

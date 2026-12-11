@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
-use uangku_api::{AppState, auth, backup, config::Config, db, scans};
+use uangku_api::{AppState, auth, backup, config::Config, db, mail, scans};
 
 const HELP: &str = "\
 uangku-api — Uangku web API
@@ -16,6 +16,7 @@ Usage:
   uangku-api --verify-backup <file>   Check that a snapshot can be restored
   uangku-api --add-user <email>       Create an account; password from standard input
   uangku-api --set-password <email>   Replace a password and sign that account out
+  uangku-api --test-email <email>     Send a message to check the email settings
   uangku-api --export-scans <dir>     Write captured receipt scans as labels.jsonl
                                       plus images/ for training, then exit
   uangku-api --replay-scans           Re-parse captured scans with the current pipeline
@@ -29,6 +30,12 @@ Environment:
   UANGKU_CORS_ORIGIN    http://localhost:5173
   UANGKU_SECURE_COOKIES set to 0 to omit Secure from the session cookie (plain HTTP)
   UANGKU_REGISTRATION   open (default), or invite: sign-ups need a group invite
+  UANGKU_SMTP_URL       smtps://user:password@host:465 or
+                        smtp://user:password@host:587?tls=required
+                        Without it, emails are not confirmed and forgotten passwords
+                        need --set-password
+  UANGKU_MAIL_FROM      e.g. Uangku <uangku@example.com>
+  UANGKU_PUBLIC_URL     e.g. https://uangku.example.com, for links in emails
   UANGKU_TRUST_PROXY    set to 1 behind a proxy that overwrites X-Forwarded-For
   UANGKU_OCR_PROVIDER   auto (default), local, llm, or fixture
   UANGKU_OCR_LOCAL_URL  RapidOCR sidecar, default http://127.0.0.1:8090
@@ -103,7 +110,9 @@ async fn main() -> anyhow::Result<()> {
                 let result = if arg == "--add-user" {
                     let mut tx = pool.begin().await?;
                     let made = auth::create_user(&mut tx, &email, &password, "Rp").await;
-                    if made.is_ok() {
+                    if let Ok(id) = &made {
+                        // Whoever runs the server vouches for the address.
+                        auth::mark_verified(&mut tx, id).await?;
                         tx.commit().await?;
                     }
                     made.map(|_| "account created")
@@ -116,6 +125,16 @@ async fn main() -> anyhow::Result<()> {
                     Ok(done) => println!("{email}: {done}"),
                     Err(error) => anyhow::bail!("{email}: {error}"),
                 }
+                return Ok(());
+            }
+            "--test-email" => {
+                let to = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--test-email requires an email address"))?;
+                let mailer = mail::Mailer::from_env()?
+                    .ok_or_else(|| anyhow::anyhow!("email is not set up; set UANGKU_SMTP_URL"))?;
+                mailer.send(mailer.test(&to)).await?;
+                println!("sent to {to}; check that it arrived, and not as spam");
                 return Ok(());
             }
             "--export-scans" => {
@@ -147,8 +166,18 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    let mailer = mail::Mailer::from_env()?;
     let pool = db::connect(&config.database_url, 5).await?;
-    let app = uangku_api::app(AppState::from_config(pool, &config), &config.cors_origin);
+    let mut state = AppState::from_config(pool, &config);
+    match mailer {
+        Some(mailer) => state = state.with_mail(mailer),
+        None if state.open_registration => tracing::warn!(
+            "email is not set up, so anyone who can reach this server can sign up with any \
+             address; set UANGKU_REGISTRATION=invite or UANGKU_SMTP_URL on a public one"
+        ),
+        None => {}
+    }
+    let app = uangku_api::app(state, &config.cors_origin);
 
     let listener = TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "uangku-api listening");
