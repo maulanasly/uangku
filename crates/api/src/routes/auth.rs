@@ -17,6 +17,7 @@ use crate::{
         self, AuthUser, EmailLink, SessionToken, check_password, clear_cookie, create_session,
         delete_session, hash_password, normalize_email, verify_password,
     },
+    db,
     error::{AppError, AppResult},
     mail::{Mail, Mailer},
     rate_limit::ClientKey,
@@ -232,7 +233,7 @@ async fn register(
         return Err(by_invitation());
     }
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     let user_id = auth::create_user(&mut tx, &body.email, &body.password, currency).await?;
     hold_invite(&state, &mut tx, &user_id, invite.as_deref()).await?;
     tx.commit().await?;
@@ -373,7 +374,7 @@ async fn finish_sign_up(
     // A refused password leaves the link usable.
     check_password(&body.password)?;
     let currency = body.currency.as_deref().map_or(Ok("$"), check_currency)?;
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     let (email, invite): (String, Option<String>) = sqlx::query_as(
         "DELETE FROM signups WHERE token_hash = ? AND expires_at > ? \
          RETURNING email, invite_hash",
@@ -442,7 +443,7 @@ async fn confirm_email_change(
     user: AuthUser,
     Json(body): Json<EmailToken>,
 ) -> AppResult<Json<User>> {
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     let email: String = sqlx::query_scalar(
         "DELETE FROM email_tokens \
          WHERE token_hash = ? AND purpose = ? AND user_id = ? AND expires_at > ? \
@@ -528,7 +529,7 @@ async fn reset_password(
     known.ok_or_else(gone)?;
     let password_hash = hash_password(&body.password)?;
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     let user_id: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "DELETE FROM email_tokens WHERE {claim} RETURNING user_id"
     )))

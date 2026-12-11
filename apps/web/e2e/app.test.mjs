@@ -509,6 +509,22 @@ describe('uangku web', () => {
 		await friend.locator('.row', { hasText: 'Warung Made' }).waitFor();
 		assert.match(await friend.locator('.row').textContent(), /added by e2e-/);
 
+		// Both open the same transaction; the second to save is told instead of undoing it.
+		await friend.locator('.row', { hasText: 'Warung Made' }).click();
+		await friend.getByLabel(/^Amount/).waitFor();
+		const opened = friend.url();
+		await visit(new URL(opened).pathname);
+		await page.getByLabel(/^Amount/).fill('95000');
+		await page.getByRole('button', { name: 'Save to Bali trip' }).click();
+		await atUrl(/\/transactions$/);
+		await friend.getByLabel('Merchant').fill('Warung Budi');
+		await friend.getByRole('button', { name: 'Save to Bali trip' }).click();
+		await friend.getByText('Someone else changed this while you were editing it').waitFor();
+		await friend.getByRole('button', { name: 'Show their version' }).click();
+		await friend.getByText('Someone else changed this').waitFor({ state: 'detached' });
+		assert.equal(await friend.getByLabel(/^Amount/).inputValue(), '95.000');
+		assert.equal(await friend.getByLabel('Merchant').inputValue(), 'Warung Made');
+
 		// A tick by one shows up for the other without reloading.
 		await visit('/lists');
 		await page.getByLabel('New list').fill('Beach');
@@ -521,6 +537,23 @@ describe('uangku web', () => {
 		await friend.locator('.item', { hasText: 'Sunscreen' }).getByRole('checkbox').check();
 		await friend.getByText('1 of 1 checked').waitFor();
 		await page.getByText('1 of 1 checked').waitFor({ timeout: 12000 });
+
+		// Both buy it at once: one expense, and the other sees the list as it is.
+		for (const who of [page, friend]) {
+			await who.getByRole('button', { name: /^Buy|expense/i }).first().click();
+			await who.locator('#checkout-title').waitFor();
+			await who.getByLabel('Category').selectOption('cat_food');
+			// Different, or the second is asked about a duplicate.
+			await who.getByLabel(/^Amount/).fill(who === page ? '30000' : '31000');
+		}
+		const save = (who) => who.getByRole('button', { name: 'Save to Bali trip' });
+		await Promise.all([save(page).click(), save(friend).click()]);
+		const bought = (who) => who.getByText('Expense saved').waitFor().then(() => 'bought');
+		const late = (who) => who.getByText('Someone else changed that').waitFor().then(() => 'late');
+		const outcome = await Promise.all(
+			[page, friend].map((who) => Promise.race([bought(who), late(who)]))
+		);
+		assert.deepEqual(outcome.sort(), ['bought', 'late']);
 
 		// The friend sees none of the owner's personal records, and the link is spent.
 		await friend.getByLabel('Working in').selectOption({ label: 'Personal' });

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::Space,
+    db,
     error::{AppError, AppResult},
     scans,
 };
@@ -32,6 +33,7 @@ struct TransactionRow {
     receipt_image_path: Option<String>,
     kind: String,
     added_by: Option<String>,
+    version: i64,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -63,6 +65,8 @@ pub struct Transaction {
     pub kind: String,
     /// Name of whoever added it; null once their account is gone.
     pub added_by: Option<String>,
+    /// Grows with every edit; see [`TransactionPatch::version`].
+    pub version: i64,
     pub items: Vec<TransactionItem>,
 }
 
@@ -116,6 +120,9 @@ pub struct TransactionPatch {
     #[serde(rename = "type")]
     pub kind: Option<String>,
     pub items: Option<Vec<ItemInput>>,
+    /// The version being edited. If someone saved another since, the edit is refused
+    /// instead of undoing theirs.
+    pub version: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -266,7 +273,7 @@ async fn insert_items(
 /// The name follows `auth::NAME_OF_USER`.
 macro_rules! row_columns {
     () => {
-        "id, date, amount, category, merchant, note, receipt_image_path, type AS kind, \
+        "id, date, amount, category, merchant, note, receipt_image_path, type AS kind, version, \
          (SELECT COALESCE(NULLIF(u.display_name, ''), substr(u.email, 1, instr(u.email, '@') - 1)) \
           FROM users u WHERE u.id = created_by) AS added_by"
     };
@@ -317,21 +324,30 @@ fn assemble(row: TransactionRow, items: Vec<TransactionItem>) -> Transaction {
         receipt_image_path: row.receipt_image_path,
         kind: row.kind,
         added_by: row.added_by,
+        version: row.version,
         items,
     }
 }
 
-pub(crate) async fn fetch(pool: &SqlitePool, space_id: &str, id: &str) -> AppResult<Transaction> {
-    let row = sqlx::query_as::<_, TransactionRow>(concat!(
+async fn fetch_row(
+    conn: impl sqlx::SqliteExecutor<'_>,
+    space_id: &str,
+    id: &str,
+) -> AppResult<TransactionRow> {
+    sqlx::query_as::<_, TransactionRow>(concat!(
         "SELECT ",
         row_columns!(),
         " FROM transactions WHERE space_id = ? AND id = ?"
     ))
     .bind(space_id)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?
-    .ok_or(AppError::NotFound("transaction"))?;
+    .ok_or(AppError::NotFound("transaction"))
+}
+
+pub(crate) async fn fetch(pool: &SqlitePool, space_id: &str, id: &str) -> AppResult<Transaction> {
+    let row = fetch_row(pool, space_id, id).await?;
     let mut items = load_items(pool, space_id, std::slice::from_ref(&row.id)).await?;
     let items = items.remove(&row.id).unwrap_or_default();
     Ok(assemble(row, items))
@@ -532,7 +548,7 @@ async fn create(
     space: Space,
     Json(body): Json<TransactionInput>,
 ) -> AppResult<(StatusCode, Json<Transaction>)> {
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     let id = insert(&mut tx, &space, body).await?;
     tx.commit().await?;
 
@@ -600,7 +616,11 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<TransactionPatch>,
 ) -> AppResult<Json<Transaction>> {
-    let current = fetch(&state.pool, &space.id, &id).await?;
+    let mut tx = db::write(&state.pool).await?;
+    let current = fetch_row(&mut *tx, &space.id, &id).await?;
+    if body.version.is_some_and(|v| v != current.version) {
+        return Err(AppError::Stale);
+    }
 
     let replace_items = body.items.is_some();
     let items = body.items.unwrap_or_default();
@@ -622,12 +642,12 @@ async fn update(
         items,
     })?;
 
-    let mut tx = state.pool.begin().await?;
     // Moving a transaction to another category moves it to that category's type.
     valid.kind = category_kind(&mut tx, &space.id, &valid.category, requested.as_deref()).await?;
     sqlx::query(
         "UPDATE transactions SET date = ?, amount = ?, category = ?, merchant = ?, \
-         note = ?, receipt_image_path = ?, type = ? WHERE space_id = ? AND id = ?",
+         note = ?, receipt_image_path = ?, type = ?, version = version + 1 \
+         WHERE space_id = ? AND id = ?",
     )
     .bind(&valid.date)
     .bind(valid.amount)

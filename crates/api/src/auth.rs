@@ -12,7 +12,7 @@ use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::{AppState, error::AppError};
+use crate::{AppState, db, error::AppError};
 
 /// Default category ids, matching the Flutter app's seeded categories, with their kind.
 pub const DEFAULT_CATEGORIES: [(&str, &str, &str, &str); 3] = [
@@ -268,7 +268,7 @@ pub async fn set_password(pool: &SqlitePool, email: &str, password: &str) -> Res
     let email = normalize_email(email)?;
     check_password(password)?;
     let password_hash = hash_password(password)?;
-    let mut tx = pool.begin().await?;
+    let mut tx = db::write(pool).await?;
     let id: String = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
         .bind(&email)
         .fetch_optional(&mut *tx)

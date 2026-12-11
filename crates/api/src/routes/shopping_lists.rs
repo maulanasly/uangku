@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::Space,
+    db,
     error::{AppError, AppResult},
     routes::transactions::{self, Transaction, TransactionInput},
 };
@@ -314,7 +315,7 @@ async fn create(
 ) -> AppResult<(StatusCode, Json<ListDetail>)> {
     let name = clean_name(&body.name, "name")?;
     let id = Uuid::new_v4().to_string();
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     sqlx::query(
         "INSERT INTO shopping_lists (space_id, id, name, date, completed) VALUES (?, ?, ?, ?, 0)",
     )
@@ -338,19 +339,21 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<ListPatch>,
 ) -> AppResult<Json<ListDetail>> {
-    let current = summary(&state.pool, &space.id, &id).await?;
-    let name = match body.name {
-        Some(name) => clean_name(&name, "name")?,
-        None => current.name,
-    };
-    let completed = body.completed.unwrap_or(current.completed);
-    sqlx::query("UPDATE shopping_lists SET name = ?, completed = ? WHERE space_id = ? AND id = ?")
-        .bind(&name)
-        .bind(completed)
-        .bind(&space.id)
-        .bind(&id)
-        .execute(&state.pool)
-        .await?;
+    let name = body.name.map(|n| clean_name(&n, "name")).transpose()?;
+    // Only what was sent, so someone else's change to the rest is kept.
+    let result = sqlx::query(
+        "UPDATE shopping_lists SET name = COALESCE(?, name), completed = COALESCE(?, completed) \
+         WHERE space_id = ? AND id = ?",
+    )
+    .bind(name)
+    .bind(body.completed)
+    .bind(&space.id)
+    .bind(&id)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("shopping list"));
+    }
     Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
@@ -380,7 +383,7 @@ async fn add_items(
     if body.items.is_empty() {
         return Err(AppError::validation("send at least one item"));
     }
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     ensure_list(&mut tx, &space.id, &id).await?;
     insert_items(&mut tx, &space.id, &id, body.items).await?;
     tx.commit().await?;
@@ -396,6 +399,7 @@ async fn update_item(
     Path((id, item_id)): Path<(String, String)>,
     Json(body): Json<ItemPatch>,
 ) -> AppResult<Json<ListDetail>> {
+    let mut tx = db::write(&state.pool).await?;
     let current = sqlx::query_as::<_, ListItem>(
         "SELECT id, name, quantity, unit_price, total, checked, position \
          FROM shopping_list_items WHERE space_id = ? AND list_id = ? AND id = ?",
@@ -403,7 +407,7 @@ async fn update_item(
     .bind(&space.id)
     .bind(&id)
     .bind(&item_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::NotFound("shopping list item"))?;
 
@@ -435,8 +439,9 @@ async fn update_item(
     .bind(&space.id)
     .bind(&id)
     .bind(&item_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(detail(&state.pool, &space.id, &id).await?))
 }
 
@@ -470,7 +475,7 @@ async fn checkout(
     if body.item_ids.is_empty() {
         return Err(AppError::validation("tick at least one item to buy"));
     }
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     ensure_list(&mut tx, &space.id, &id).await?;
 
     for item_id in &body.item_ids {

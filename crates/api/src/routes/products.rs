@@ -19,6 +19,7 @@ use sqlx::SqlitePool;
 use crate::{
     AppState,
     auth::Space,
+    db,
     error::{AppError, AppResult},
     item_names::{ItemIdentity, identify, might_be_same, sizes_conflict},
     routes::items::purchased_names,
@@ -229,7 +230,7 @@ async fn merge(
         ));
     }
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     // Names already folded into `from` follow it, so an alias never points at an alias.
     sqlx::query(
         "UPDATE product_aliases SET product_name = ? WHERE space_id = ? AND product_name = ?",

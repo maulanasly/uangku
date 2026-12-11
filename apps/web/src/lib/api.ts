@@ -22,6 +22,7 @@ import type {
 	Spending,
 	Transaction,
 	TransactionInput,
+	TransactionPatch,
 	TransactionQuery,
 	TransactionSummary,
 	User
@@ -209,7 +210,7 @@ export function createApi(
 			request<Transaction>('GET', `/api/transactions/${encodeURIComponent(id)}`),
 		createTransaction: (input: TransactionInput) =>
 			request<Transaction>('POST', '/api/transactions', input),
-		updateTransaction: (id: string, input: Partial<TransactionInput>) =>
+		updateTransaction: (id: string, input: TransactionPatch) =>
 			request<Transaction>('PATCH', `/api/transactions/${encodeURIComponent(id)}`, input),
 		deleteTransaction: (id: string) =>
 			request<void>('DELETE', `/api/transactions/${encodeURIComponent(id)}`),

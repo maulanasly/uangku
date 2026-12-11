@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from rapidocr import RapidOCR
 
 MAX_BYTES = 8 * 1024 * 1024
-# Sized for a 2 GB server, with a 1 GB ceiling in uangku-ocr.service. A 12-megapixel
+# Sized for a 2 GB server, with a ceiling in uangku-ocr.service. A 12-megapixel
 # phone photo peaks near 830 MB with these settings, against 920 MB at RapidOCR's
 # default batch of 6. The side length stays at its default: shrinking it to 1,500 px
 # moved text boxes enough to pair a price with the wrong row on a real receipt.

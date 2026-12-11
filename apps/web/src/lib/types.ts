@@ -64,6 +64,8 @@ export interface Transaction {
 	type: TransactionType;
 	/** Who added it, for groups; null once their account is gone. */
 	addedBy: string | null;
+	/** Grows with every edit. */
+	version: number;
 	items: TransactionItem[];
 }
 
@@ -89,6 +91,9 @@ export interface TransactionInput {
 	/** The user confirmed the saved values match the receipt. */
 	scanVerified?: boolean;
 }
+
+/** `version` is the one being edited: the save is refused if a newer one exists. */
+export type TransactionPatch = Partial<TransactionInput> & { version?: number };
 
 export interface TransactionQuery {
 	search?: string;

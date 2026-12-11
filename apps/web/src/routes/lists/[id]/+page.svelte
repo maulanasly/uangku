@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api.js';
 	import MoneyInput from '#lib/components/MoneyInput.svelte';
 	import PhotoPicker from '#lib/components/PhotoPicker.svelte';
 	import TransactionForm from '#lib/components/TransactionForm.svelte';
@@ -13,6 +13,7 @@
 	import { describeLine, expenseDraft, itemsFromScan, sumTotals } from '#lib/shopping.js';
 	import type {
 		Category,
+		ShoppingItemPatch,
 		ShoppingList,
 		ShoppingListItem,
 		Transaction,
@@ -37,6 +38,7 @@
 
 	// Inline edit of one item.
 	let editing = $state<string | null>(null);
+	let before: Pick<ShoppingListItem, 'name' | 'quantity' | 'unitPrice'>;
 	let editName = $state('');
 	let editQuantity = $state<number | null>(1);
 	let editPrice = $state<number | null>(null);
@@ -94,12 +96,27 @@
 			try {
 				const fresh = await api.getShoppingList(current);
 				if (before === writes && !busy && editing === null && checkout === null) list = fresh;
-			} catch {
-				// The next look may work; a real problem shows on the next change.
+			} catch (e) {
+				// Otherwise the next look may work; a real problem shows on the next change.
+				if (gone(e)) loadError = 'someone deleted it';
 			}
 		}, 4000);
 		return () => clearInterval(timer);
 	});
+
+	const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
+
+	/** After a write that someone else's change got in the way of: shows where things are. */
+	async function catchUp() {
+		try {
+			list = await api.getShoppingList(id);
+			editing = null;
+			error = 'Someone else changed that a moment ago. This is the list as it is now.';
+		} catch (e) {
+			if (gone(e)) loadError = 'someone deleted it';
+			else error = message(e);
+		}
+	}
 
 	/** Runs a write that returns the updated list, reporting failures in place. */
 	async function apply(write: () => Promise<ShoppingList>, done?: string) {
@@ -112,7 +129,8 @@
 			if (done) notice = done;
 			return true;
 		} catch (e) {
-			error = message(e);
+			if (gone(e)) await catchUp();
+			else error = message(e);
 			return false;
 		} finally {
 			busy = false;
@@ -151,6 +169,7 @@
 
 	function startEdit(item: ShoppingListItem) {
 		editing = item.id;
+		before = { name: item.name, quantity: item.quantity, unitPrice: item.unitPrice };
 		editName = item.name;
 		editQuantity = item.quantity;
 		editPrice = item.unitPrice;
@@ -168,13 +187,12 @@
 			error = 'Quantity must be more than zero.';
 			return;
 		}
-		const ok = await apply(() =>
-			api.updateShoppingItem(id, item.id, {
-				name,
-				quantity: editQuantity ?? 1,
-				unitPrice: editPrice
-			})
-		);
+		// Only what changed here, so a change someone else made meanwhile is kept.
+		const patch: ShoppingItemPatch = {};
+		if (name !== before.name) patch.name = name;
+		if (editQuantity !== before.quantity) patch.quantity = editQuantity;
+		if (editPrice !== before.unitPrice) patch.unitPrice = editPrice;
+		const ok = await apply(() => api.updateShoppingItem(id, item.id, patch));
 		if (ok) editing = null;
 	}
 
@@ -271,7 +289,11 @@
 				? `Expense saved and ${count} removed. Everything on this list is bought, so it is marked as done.`
 				: `Expense saved and ${count} removed from the list.`;
 		} catch (e) {
-			checkoutError = message(e);
+			if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+				// Something being bought is gone, perhaps bought by someone else.
+				checkout = null;
+				await catchUp();
+			} else checkoutError = message(e);
 		} finally {
 			saving = false;
 		}

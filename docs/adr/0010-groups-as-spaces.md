@@ -32,6 +32,18 @@ id; a group is a space with members.
 - Open shopping lists in a group are refetched every 4 seconds. That is enough for a
   household and needs no connection handling on a small VPS.
 
+## Changes made at the same time
+
+- **Writers queue.** Every database transaction that writes starts with `db::write`
+  (`BEGIN IMMEDIATE`). Plain `begin()` made SQLite refuse a write outright when another
+  landed in between, which failed most of a simultaneous burst.
+- **Shopping lists: changes to different things are all kept**, even different fields of
+  one item. The same field: the last one wins. Buying the same items twice saves one
+  expense; the second person sees the list as it now is.
+- **Transactions: the second save is refused.** A whole form is saved at once, so the last
+  one would silently undo the first. `version` counts edits, and an edit of an older one
+  gets `409 stale`.
+
 ## Consequences
 
 - A handler that takes `AuthUser` instead of `Space` and touches records is a bug. The
