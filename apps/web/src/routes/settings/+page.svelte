@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { api, ApiError } from '#lib/api.js';
 	import { auth } from '#lib/auth.svelte.js';
 	import { currency, supportedSymbols } from '#lib/currency.svelte.js';
 	import { formatMoney } from '#lib/format.js';
@@ -27,6 +28,39 @@
 			error = `Could not save ${what.toLowerCase()}: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
 			saving = false;
+		}
+	}
+
+	let sendsEmail = $state(false);
+	let newEmail = $state('');
+	let password = $state('');
+	let sending = $state(false);
+	let emailError = $state<string | null>(null);
+	let sentTo = $state<string | null>(null);
+
+	$effect(() => {
+		// Without an answer the form stays hidden; nothing else here needs it.
+		api.authConfig().then((c) => (sendsEmail = c.sendsEmail)).catch(() => {});
+	});
+
+	async function changeEmail(event: SubmitEvent) {
+		event.preventDefault();
+		sending = true;
+		emailError = null;
+		sentTo = null;
+		try {
+			await api.changeEmail(newEmail, password);
+			sentTo = newEmail.trim();
+			newEmail = '';
+			password = '';
+		} catch (e) {
+			const reason = e instanceof Error ? e.message : String(e);
+			emailError =
+				e instanceof ApiError && e.status === 429
+					? 'Too many attempts. Wait an hour, then try again.'
+					: `Could not send the link: ${reason}. Try again.`;
+		} finally {
+			sending = false;
 		}
 	}
 </script>
@@ -117,6 +151,33 @@
 	</ul>
 </section>
 
+{#if sendsEmail}
+	<section class="card plan" aria-labelledby="email-title">
+		<h2 id="email-title">Email</h2>
+		<p class="address">You sign in with <strong>{auth.user?.email}</strong>.</p>
+		{#if sentTo}
+			<p role="status" class="address">
+				We sent a message to <strong>{sentTo}</strong>. Open the link in it to switch. Until then,
+				keep signing in with your current email.
+			</p>
+		{/if}
+		<form class="your-name" onsubmit={changeEmail}>
+			<label>
+				New email
+				<input type="email" autocomplete="email" required bind:value={newEmail} />
+			</label>
+			<label>
+				Current password
+				<input type="password" autocomplete="current-password" required bind:value={password} />
+			</label>
+			<button disabled={sending}>{sending ? 'Sending…' : 'Change email'}</button>
+		</form>
+		{#if emailError}
+			<p class="error" role="alert">{emailError}</p>
+		{/if}
+	</section>
+{/if}
+
 <section class="card plan" aria-labelledby="plan-title">
 	<h2 id="plan-title">Budgets, categories, and prices</h2>
 	<ul>
@@ -136,6 +197,11 @@
 </section>
 
 <style>
+	.address {
+		margin: 0 0 0.75rem;
+		overflow-wrap: anywhere;
+	}
+
 	.your-name {
 		display: flex;
 		flex-wrap: wrap;

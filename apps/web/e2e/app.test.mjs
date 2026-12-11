@@ -14,7 +14,7 @@ const receiptPhoto = fileURLToPath(
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8080';
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
-const email = `e2e-${Date.now()}@example.com`;
+let email = `e2e-${Date.now()}@example.com`;
 const password = 'correct horse battery';
 const MAIL_DIR = process.env.MAIL_DIR;
 
@@ -58,15 +58,21 @@ async function emailedLink(to, path) {
 	throw new Error(`no email to ${to} with a ${path} link`);
 }
 
-/** After signing up: opens the link in the email, if the server sends any. */
-async function confirmEmail(who, address, then = '/transactions') {
-	if (!MAIL_DIR) return;
-	await who.getByRole('heading', { name: 'Confirm your email' }).waitFor();
-	await who.getByText(address).waitFor();
-	// Nothing else opens until then.
-	await who.goto(new URL(then, BASE).href);
-	await who.getByRole('heading', { name: 'Confirm your email' }).waitFor();
-	await who.goto(await emailedLink(address, '/verify'));
+/** Fills in the sign-up form, through the emailed link if the server sends any. */
+async function signUp(who, address, currency) {
+	await who.getByRole('heading', { name: 'Create account' }).waitFor();
+	await who.getByLabel('Email').fill(address);
+	if (MAIL_DIR) {
+		await who.getByRole('button', { name: 'Send sign-up link' }).click();
+		await who.getByText('We sent a message to').waitFor();
+		await who.goto(await emailedLink(address, '/welcome'));
+	}
+	await who.getByLabel('Password', { exact: true }).fill(password);
+	await who.getByLabel('Confirm password').fill(password);
+	// Rupiah is preselected.
+	assert.equal(await who.getByLabel('Currency').inputValue(), 'Rp');
+	if (currency) await who.getByLabel('Currency').selectOption(currency);
+	await who.getByRole('button', { name: 'Create account' }).click();
 }
 
 /** For writing straight to the API: what the app sends along with the cookie. */
@@ -109,17 +115,10 @@ describe('uangku web', () => {
 
 	it('registers and lands on the dashboard with an honest empty state', async () => {
 		await page.getByRole('link', { name: 'Create one' }).click();
-		await page.getByRole('heading', { name: 'Create account' }).waitFor();
-		await page.getByLabel('Email').fill(email);
-		await page.getByLabel('Password', { exact: true }).fill(password);
-		await page.getByLabel('Confirm password').fill(password);
-		// Rupiah is preselected; this run starts in dollars and switches later.
-		assert.equal(await page.getByLabel('Currency').inputValue(), 'Rp');
-		await page.getByLabel('Currency').selectOption('$');
-		await page.getByRole('button', { name: 'Create account' }).click();
-		// Signing up continues to the page first asked for, or opened since.
-		await confirmEmail(page, email);
-		await atUrl(MAIL_DIR ? /\/transactions$/ : /\/budgets$/);
+		// This run starts in dollars and switches later.
+		await signUp(page, email, '$');
+		// Signing up continues to the page first asked for.
+		await atUrl(/\/budgets$/);
 		await visit('/dashboard');
 		await page.getByText('No budgets apply to this month.').waitFor();
 	});
@@ -487,13 +486,7 @@ describe('uangku web', () => {
 		await friend.goto(link);
 		await friend.waitForURL(/\/login/);
 		await friend.getByRole('link', { name: 'Create one' }).click();
-		await friend.getByRole('heading', { name: 'Create account' }).waitFor();
-		const budi = `budi-${Date.now()}@example.com`;
-		await friend.getByLabel('Email').fill(budi);
-		await friend.getByLabel('Password', { exact: true }).fill(password);
-		await friend.getByLabel('Confirm password').fill(password);
-		await friend.getByRole('button', { name: 'Create account' }).click();
-		await confirmEmail(friend, budi, link);
+		await signUp(friend, `budi-${Date.now()}@example.com`);
 		await friend.getByText(/invited you/).waitFor();
 		await friend.getByRole('button', { name: 'Join Bali trip' }).click();
 		await friend.getByRole('heading', { name: 'Dashboard' }).waitFor();
@@ -556,7 +549,7 @@ describe('uangku web', () => {
 
 	it('explains invite-only sign-ups, and lets an invited person through', async () => {
 		const visitor = await (await browser.newContext()).newPage();
-		await visitor.route('**/api/auth/config', (route) => route.fulfill({ json: { openRegistration: false } }));
+		await visitor.route('**/api/auth/config', (route) => route.fulfill({ json: { openRegistration: false, sendsEmail: false } }));
 		await visitor.goto(`${BASE}/register`);
 		await visitor.getByText('Sign-ups are by invitation.').waitFor();
 		assert.equal(await visitor.getByLabel('Email').count(), 0);
@@ -610,6 +603,28 @@ describe('uangku web', () => {
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await atUrl(/\/transactions/);
 		await page.locator('.row', { hasText: 'Yogya Junction' }).waitFor();
+	});
+
+	it('moves to another email address, and says nothing about taken ones', { skip: !MAIL_DIR }, async () => {
+		// Trying to sign up again looks the same as the first time.
+		const visitor = await (await browser.newContext()).newPage();
+		await visitor.goto(`${BASE}/register`);
+		await visitor.getByLabel('Email').fill(email);
+		await visitor.getByRole('button', { name: 'Send sign-up link' }).click();
+		await visitor.getByText('We sent a message to').waitFor();
+		await visitor.context().close();
+		await emailedLink(email, '/login');
+
+		const moved = `moved-${Date.now()}@example.com`;
+		await visit('/settings');
+		await page.getByLabel('New email').fill(moved);
+		await page.getByLabel('Current password').fill(password);
+		await page.getByRole('button', { name: 'Change email' }).click();
+		await page.getByText('We sent a message to').waitFor();
+		await page.goto(await emailedLink(moved, '/email'));
+		await page.getByText('From now on, sign in with').waitFor();
+		await page.getByText(`Signed in as ${moved}`).waitFor();
+		email = moved;
 	});
 
 	it('resets a forgotten password by email', { skip: !MAIL_DIR }, async () => {

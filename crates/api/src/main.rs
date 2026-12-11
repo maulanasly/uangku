@@ -32,8 +32,8 @@ Environment:
   UANGKU_REGISTRATION   open (default), or invite: sign-ups need a group invite
   UANGKU_SMTP_URL       smtps://user:password@host:465 or
                         smtp://user:password@host:587?tls=required
-                        Without it, emails are not confirmed and forgotten passwords
-                        need --set-password
+                        Without it, sign-ups cannot check an address and forgotten
+                        passwords need --set-password
   UANGKU_MAIL_FROM      e.g. Uangku <uangku@example.com>
   UANGKU_PUBLIC_URL     e.g. https://uangku.example.com, for links in emails
   UANGKU_TRUST_PROXY    set to 1 behind a proxy that overwrites X-Forwarded-For
@@ -110,9 +110,7 @@ async fn main() -> anyhow::Result<()> {
                 let result = if arg == "--add-user" {
                     let mut tx = pool.begin().await?;
                     let made = auth::create_user(&mut tx, &email, &password, "Rp").await;
-                    if let Ok(id) = &made {
-                        // Whoever runs the server vouches for the address.
-                        auth::mark_verified(&mut tx, id).await?;
+                    if made.is_ok() {
                         tx.commit().await?;
                     }
                     made.map(|_| "account created")
@@ -168,6 +166,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mailer = mail::Mailer::from_env()?;
     let pool = db::connect(&config.database_url, 5).await?;
+    let cleaned = pool.clone();
     let mut state = AppState::from_config(pool, &config);
     match mailer {
         Some(mailer) => state = state.with_mail(mailer),
@@ -178,6 +177,16 @@ async fn main() -> anyhow::Result<()> {
         None => {}
     }
     let app = uangku_api::app(state, &config.cors_origin);
+
+    tokio::spawn(async move {
+        let mut hourly = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+        loop {
+            hourly.tick().await;
+            if let Err(error) = auth::remove_expired(&cleaned).await {
+                tracing::error!(%error, "expired sign-ups, links, and sessions not removed");
+            }
+        }
+    });
 
     let listener = TcpListener::bind(&config.bind).await?;
     tracing::info!(bind = %config.bind, "uangku-api listening");

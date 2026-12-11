@@ -41,18 +41,14 @@ class AuthState {
 		return this.user;
 	}
 
-	async refresh() {
-		this.user = await api.me();
+	async finishSignUp(token: string, password: string, currency: string) {
+		this.user = await api.finishSignUp(token, password, currency);
+		this.checked = true;
 		return this.user;
 	}
 
-	async verifyEmail(token: string) {
-		this.user = await api.verifyEmail(token);
-		return this.user;
-	}
-
-	async changeEmail(email: string) {
-		this.user = await api.changeEmail(email);
+	async confirmEmail(token: string) {
+		this.user = await api.confirmEmail(token);
 		return this.user;
 	}
 

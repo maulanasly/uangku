@@ -31,11 +31,13 @@ const SESSION_DAYS: i64 = 30;
 pub const MIN_PASSWORD_LEN: usize = 10;
 const MAX_PASSWORD_LEN: usize = 256;
 
-/// A signed-in account with a confirmed email.
+/// A signed-in account.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub id: String,
     pub email: String,
+    /// What [`CSRF_HEADER`] must carry in this session.
+    pub csrf_token: String,
 }
 
 impl fmt::Display for AuthUser {
@@ -118,8 +120,7 @@ pub async fn seed_categories(
     Ok(())
 }
 
-/// Creates an account with its personal space and default categories. Its email is not
-/// confirmed yet.
+/// Creates an account with its personal space and default categories.
 pub async fn create_user(
     conn: &mut SqliteConnection,
     email: &str,
@@ -184,60 +185,82 @@ pub async fn replace_password(
     Ok(())
 }
 
-pub async fn mark_verified(conn: &mut SqliteConnection, user_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?")
-        .bind(Utc::now().to_rfc3339())
-        .bind(user_id)
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy)]
 pub enum EmailLink {
-    Verify,
     Reset,
+    Change,
 }
 
 impl EmailLink {
     pub fn purpose(self) -> &'static str {
         match self {
-            Self::Verify => "verify",
             Self::Reset => "reset",
+            Self::Change => "change",
         }
     }
 
     fn lasts(self) -> Duration {
         match self {
-            Self::Verify => Duration::hours(24),
             Self::Reset => Duration::hours(1),
+            Self::Change => Duration::hours(24),
         }
     }
 }
 
-/// The secret for a link to the account's current address; only its hash is kept.
+/// The secret for a link sent to `email`; only its hash is kept.
 pub async fn new_email_token(
     pool: &SqlitePool,
     user_id: &str,
     link: EmailLink,
+    email: &str,
 ) -> Result<String, sqlx::Error> {
     let token = new_token();
-    let now = Utc::now();
-    sqlx::query("DELETE FROM email_tokens WHERE expires_at < ?")
-        .bind(now.to_rfc3339())
-        .execute(pool)
-        .await?;
     sqlx::query(
         "INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at) \
-         SELECT ?, id, ?, email, ? FROM users WHERE id = ?",
+         VALUES (?, ?, ?, ?, ?)",
     )
     .bind(hash_token(&token))
-    .bind(link.purpose())
-    .bind((now + link.lasts()).to_rfc3339())
     .bind(user_id)
+    .bind(link.purpose())
+    .bind(email)
+    .bind((Utc::now() + link.lasts()).to_rfc3339())
     .execute(pool)
     .await?;
     Ok(token)
+}
+
+/// Starts a sign-up for `email`; the account is made when its link is used.
+pub async fn new_signup(
+    pool: &SqlitePool,
+    email: &str,
+    invite_hash: Option<&str>,
+) -> Result<String, sqlx::Error> {
+    let token = new_token();
+    sqlx::query(
+        "INSERT INTO signups (token_hash, email, invite_hash, expires_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(hash_token(&token))
+    .bind(email)
+    .bind(invite_hash)
+    .bind((Utc::now() + Duration::hours(24)).to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(token)
+}
+
+/// Forgets sign-ups nobody finished, unused links, and ended sessions.
+pub async fn remove_expired(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+    let now = Utc::now().to_rfc3339();
+    let mut removed = 0;
+    for statement in [
+        "DELETE FROM signups WHERE expires_at < ?",
+        "DELETE FROM email_tokens WHERE expires_at < ?",
+        "DELETE FROM sessions WHERE expires_at < ?",
+    ] {
+        let done = sqlx::query(statement).bind(&now).execute(pool).await?;
+        removed += done.rows_affected();
+    }
+    Ok(removed)
 }
 
 /// Replaces a password and signs the account out everywhere.
@@ -347,21 +370,9 @@ impl SessionToken {
     }
 }
 
-/// A signed-in account, whose email may not be confirmed yet. Only for the handful of
-/// endpoints that get someone from there to a confirmed account; everything else takes
-/// [`AuthUser`] or [`Space`].
-///
-/// Every extractor builds on this one, so it is also the one place that checks
-/// [`CSRF_HEADER`] on requests that change something.
-#[derive(Debug, Clone)]
-pub struct SessionUser {
-    pub id: String,
-    pub email: String,
-    pub verified: bool,
-    pub csrf_token: String,
-}
-
-impl FromRequestParts<AppState> for SessionUser {
+/// The one place that checks [`CSRF_HEADER`] on requests that change something: every
+/// signed-in endpoint takes this, or [`Space`], which builds on it.
+impl FromRequestParts<AppState> for AuthUser {
     type Rejection = AppError;
 
     async fn from_request_parts(
@@ -370,8 +381,8 @@ impl FromRequestParts<AppState> for SessionUser {
     ) -> Result<Self, Self::Rejection> {
         let token = SessionToken::from_parts(parts)
             .ok_or_else(|| AppError::Unauthorized("authentication required".into()))?;
-        let (id, email, verified): (String, String, bool) = sqlx::query_as(
-            "SELECT u.id, u.email, u.email_verified_at IS NOT NULL \
+        let (id, email): (String, String) = sqlx::query_as(
+            "SELECT u.id, u.email \
              FROM sessions s JOIN users u ON u.id = s.user_id \
              WHERE s.token_hash = ? AND s.expires_at > ?",
         )
@@ -392,27 +403,7 @@ impl FromRequestParts<AppState> for SessionUser {
         Ok(Self {
             id,
             email,
-            verified,
             csrf_token,
-        })
-    }
-}
-
-impl FromRequestParts<AppState> for AuthUser {
-    type Rejection = AppError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let session = SessionUser::from_request_parts(parts, state).await?;
-        // Without email there is no way to confirm an address, so nobody is asked to.
-        if state.mail.is_some() && !session.verified {
-            return Err(AppError::EmailUnverified);
-        }
-        Ok(Self {
-            id: session.id,
-            email: session.email,
         })
     }
 }

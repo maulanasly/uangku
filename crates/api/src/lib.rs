@@ -32,10 +32,10 @@ pub struct AppState {
     pub secure_cookies: bool,
     /// Anyone may sign up; otherwise only with a group invite.
     pub open_registration: bool,
-    /// Sends account email. Without it, addresses cannot be confirmed, so nobody is
-    /// asked to, and forgotten passwords need `--set-password`.
+    /// Sends account email. Without it, sign-ups cannot check an address, and forgotten
+    /// passwords need `--set-password`.
     pub mail: Option<std::sync::Arc<crate::mail::Mailer>>,
-    /// Account email: 5 per hour per account, and per client asking for a reset.
+    /// Account email: 5 per hour per address, per account, and per client asking.
     pub mail_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
     pub ocr: std::sync::Arc<crate::ocr::OcrService>,
     /// Receipt parses: 30 per hour per account, on top of the IP-based auth limit.

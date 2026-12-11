@@ -9,13 +9,13 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use crate::{
     AppState,
     auth::{
-        self, AuthUser, EmailLink, SessionToken, SessionUser, check_password, clear_cookie,
-        create_session, delete_session, hash_password, normalize_email, verify_password,
+        self, AuthUser, EmailLink, SessionToken, check_password, clear_cookie, create_session,
+        delete_session, hash_password, normalize_email, verify_password,
     },
     error::{AppError, AppResult},
     mail::{Mail, Mailer},
@@ -35,8 +35,6 @@ pub struct User {
     pub theme: String,
     /// Shown to other members of a group; empty uses the start of the email.
     pub display_name: String,
-    /// Nothing but confirming the email works until that is done.
-    pub needs_verification: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,6 +56,30 @@ struct EmailToken {
 #[serde(deny_unknown_fields)]
 struct EmailAddress {
     email: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignUp {
+    email: String,
+    /// Token of a group invite; required when sign-ups are by invitation.
+    invite: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishSignUp {
+    token: String,
+    password: String,
+    currency: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailChange {
+    email: String,
+    /// The account's current one.
+    password: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,9 +129,10 @@ pub fn router() -> Router<AppState> {
         .route("/auth/config", get(config))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
-        .route("/auth/verify", post(verify_email))
-        .route("/auth/verify/resend", post(resend_confirmation))
-        .route("/auth/verify/email", post(change_unconfirmed_email))
+        .route("/auth/signup", post(sign_up))
+        .route("/auth/signup/finish", post(finish_sign_up))
+        .route("/auth/email", post(change_email))
+        .route("/auth/email/confirm", post(confirm_email_change))
         .route("/auth/password/forgot", post(forgot_password))
         .route("/auth/password/reset", post(reset_password))
         .route("/auth/me", get(me).patch(update_preferences))
@@ -124,10 +147,8 @@ fn with_cookie(mut response: Response, cookie: String) -> Response {
 
 async fn load_user(state: &AppState, id: &str) -> AppResult<User> {
     sqlx::query_as::<_, User>(
-        "SELECT id, email, currency, theme, display_name, \
-         ? AND email_verified_at IS NULL AS needs_verification FROM users WHERE id = ?",
+        "SELECT id, email, currency, theme, display_name FROM users WHERE id = ?",
     )
-    .bind(state.mail.is_some())
     .bind(id)
     .fetch_optional(&state.pool)
     .await?
@@ -154,7 +175,7 @@ async fn invite_is_free(pool: &SqlitePool, token_hash: Option<&str>) -> AppResul
 #[serde(rename_all = "camelCase")]
 struct PublicConfig {
     open_registration: bool,
-    /// Whether forgotten passwords can be reset by email.
+    /// Whether to sign up by email first, and forgotten passwords can be reset.
     sends_email: bool,
 }
 
@@ -166,12 +187,41 @@ async fn config(State(state): State<AppState>) -> Json<PublicConfig> {
     })
 }
 
+/// With sign-ups by invitation, keeps the invite for the new account to accept.
+async fn hold_invite(
+    state: &AppState,
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    invite_hash: Option<&str>,
+) -> AppResult<()> {
+    if state.open_registration {
+        return Ok(());
+    }
+    let held = sqlx::query(
+        "UPDATE space_invites SET reserved_for = ? WHERE token_hash = ? \
+         AND reserved_for IS NULL AND used_at IS NULL AND expires_at > ?",
+    )
+    .bind(user_id)
+    .bind(invite_hash)
+    .bind(Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    .execute(conn)
+    .await?;
+    if held.rows_affected() == 0 {
+        return Err(by_invitation());
+    }
+    Ok(())
+}
+
+/// Signing up in one step, for a server that sends no email.
 async fn register(
     State(state): State<AppState>,
     client: ClientKey,
     Json(body): Json<Registration>,
 ) -> AppResult<Response> {
     limit_auth(&state, &client)?;
+    if state.mail.is_some() {
+        return Err(AppError::Forbidden("sign up with your email address first"));
+    }
     let currency = match body.currency.as_deref() {
         Some(symbol) => check_currency(symbol)?,
         None => "$",
@@ -184,27 +234,9 @@ async fn register(
 
     let mut tx = state.pool.begin().await?;
     let user_id = auth::create_user(&mut tx, &body.email, &body.password, currency).await?;
-    if !state.open_registration {
-        let held = sqlx::query(
-            "UPDATE space_invites SET reserved_for = ? \
-             WHERE token_hash = ? AND reserved_for IS NULL AND used_at IS NULL",
-        )
-        .bind(&user_id)
-        .bind(&invite)
-        .execute(&mut *tx)
-        .await?;
-        if held.rows_affected() == 0 {
-            return Err(by_invitation());
-        }
-    }
+    hold_invite(&state, &mut tx, &user_id, invite.as_deref()).await?;
     tx.commit().await?;
 
-    if let Some(mailer) = state.mail.clone() {
-        let token = auth::new_email_token(&state.pool, &user_id, EmailLink::Verify).await?;
-        let email = load_user(&state, &user_id).await?.email;
-        let mail = mailer.confirm_address(&email, &token);
-        send_later(mailer, mail);
-    }
     sign_in(&state, &user_id, StatusCode::CREATED).await
 }
 
@@ -242,7 +274,7 @@ async fn login(
 async fn logout(State(state): State<AppState>, request: Request) -> AppResult<Response> {
     let (mut parts, _) = request.into_parts();
     // Whatever the cookie holds, it is cleared; only a live session needs ending.
-    match SessionUser::from_request_parts(&mut parts, &state).await {
+    match AuthUser::from_request_parts(&mut parts, &state).await {
         Ok(_) => {
             if let Some(token) = SessionToken::from_parts(&parts) {
                 delete_session(&state.pool, token.secret()).await?;
@@ -271,101 +303,181 @@ fn limit_mail(state: &AppState, key: &str) -> AppResult<()> {
         .map_err(AppError::TooManyRequests)
 }
 
-/// Sends without making the caller wait, so a slow mail server cannot hold up a sign-up
-/// or reveal, by how long the answer takes, whether an account exists.
-fn send_later(mailer: Arc<Mailer>, mail: Mail) {
+/// Runs without making the caller wait, so a slow mail server holds nobody up and the
+/// time an answer takes reveals nothing.
+fn in_background(
+    what: &'static str,
+    work: impl Future<Output = anyhow::Result<()>> + Send + 'static,
+) {
     tokio::spawn(async move {
-        if let Err(error) = mailer.send(mail).await {
-            tracing::error!(%error, "account email not sent");
+        if let Err(error) = work.await {
+            tracing::error!(%error, what, "account email not sent");
         }
     });
 }
 
-async fn send_confirmation(state: &AppState, user_id: &str) -> AppResult<()> {
-    let mailer = mailer(state)?;
-    let token = auth::new_email_token(&state.pool, user_id, EmailLink::Verify).await?;
-    let email = load_user(state, user_id).await?.email;
-    mailer
-        .send(mailer.confirm_address(&email, &token))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "confirmation email not sent");
-            AppError::ServiceUnavailable(
-                "the email could not be sent; try again in a few minutes".into(),
-            )
-        })
+fn send_later(mailer: Arc<Mailer>, mail: Mail) {
+    in_background("notice", async move { mailer.send(mail).await });
 }
 
-/// Confirms the address of the account that is signed in. Requiring the session means
-/// opening a link in a message you did not ask for confirms nothing for a stranger who
-/// signed up with your address.
-async fn verify_email(
+/// Quietly, for background work: an error would tell a stranger an account exists.
+fn too_many(state: &AppState, key: &str) -> bool {
+    let held_back = state.mail_limit.check(key).is_err();
+    if held_back {
+        tracing::warn!("account email held back: too many for one address or account");
+    }
+    held_back
+}
+
+async fn account_with(pool: &SqlitePool, email: &str) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as("SELECT id, email FROM users WHERE email = ?")
+        .bind(email)
+        .fetch_optional(pool)
+        .await
+}
+
+/// First step of signing up when the server sends email. Answers the same, as fast,
+/// whether or not the address has an account; the message says which.
+async fn sign_up(
     State(state): State<AppState>,
-    session: SessionUser,
-    Json(body): Json<EmailToken>,
-) -> AppResult<Json<User>> {
-    if !session.verified {
-        let mut tx = state.pool.begin().await?;
-        let used = sqlx::query(
-            "DELETE FROM email_tokens \
-             WHERE token_hash = ? AND purpose = ? AND user_id = ? AND expires_at > ? \
-             AND email = (SELECT email FROM users WHERE id = user_id)",
-        )
-        .bind(auth::hash_token(body.token.trim()))
-        .bind(EmailLink::Verify.purpose())
-        .bind(&session.id)
-        .bind(Utc::now().to_rfc3339())
+    client: ClientKey,
+    Json(body): Json<SignUp>,
+) -> AppResult<StatusCode> {
+    let mailer = mailer(&state)?;
+    let email = normalize_email(&body.email)?;
+    let invite = body.invite.as_deref().map(auth::hash_token);
+    limit_mail(&state, &format!("client:{}", client.0))?;
+    if !state.open_registration && !invite_is_free(&state.pool, invite.as_deref()).await? {
+        return Err(by_invitation());
+    }
+    in_background("sign-up", async move {
+        if too_many(&state, &format!("to:{email}")) {
+            return Ok(());
+        }
+        let mail = if account_with(&state.pool, &email).await?.is_some() {
+            mailer.already_registered(&email)
+        } else {
+            let token = auth::new_signup(&state.pool, &email, invite.as_deref()).await?;
+            mailer.finish_sign_up(&email, &token)
+        };
+        mailer.send(mail).await
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Second step: whoever has the link reads that mailbox, so the account is theirs.
+async fn finish_sign_up(
+    State(state): State<AppState>,
+    Json(body): Json<FinishSignUp>,
+) -> AppResult<Response> {
+    // A refused password leaves the link usable.
+    check_password(&body.password)?;
+    let currency = body.currency.as_deref().map_or(Ok("$"), check_currency)?;
+    let mut tx = state.pool.begin().await?;
+    let (email, invite): (String, Option<String>) = sqlx::query_as(
+        "DELETE FROM signups WHERE token_hash = ? AND expires_at > ? \
+         RETURNING email, invite_hash",
+    )
+    .bind(auth::hash_token(body.token.trim()))
+    .bind(Utc::now().to_rfc3339())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound("sign-up link"))?;
+    let user_id = auth::create_user(&mut tx, &email, &body.password, currency).await?;
+    hold_invite(&state, &mut tx, &user_id, invite.as_deref()).await?;
+    sqlx::query("DELETE FROM signups WHERE email = ?")
+        .bind(&email)
         .execute(&mut *tx)
         .await?;
-        if used.rows_affected() == 0 {
-            return Err(AppError::NotFound("confirmation link"));
-        }
-        auth::mark_verified(&mut tx, &session.id).await?;
-        tx.commit().await?;
-    }
-    Ok(Json(load_user(&state, &session.id).await?))
+    tx.commit().await?;
+    sign_in(&state, &user_id, StatusCode::CREATED).await
 }
 
-async fn resend_confirmation(
+/// Asks to move the account to another address, which happens when the link sent there is
+/// used. Says nothing about whether that address already has an account.
+async fn change_email(
     State(state): State<AppState>,
-    session: SessionUser,
+    client: ClientKey,
+    user: AuthUser,
+    Json(body): Json<EmailChange>,
 ) -> AppResult<StatusCode> {
-    if !session.verified {
-        mailer(&state)?;
-        limit_mail(&state, &session.id)?;
-        send_confirmation(&state, &session.id).await?;
+    let mailer = mailer(&state)?;
+    let email = normalize_email(&body.email)?;
+    // Someone at an unlocked browser must not be able to guess the password here.
+    limit_auth(&state, &client)?;
+    let password_hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !verify_password(&body.password, &password_hash) {
+        return Err(AppError::validation("that is not your password"));
     }
-    Ok(StatusCode::NO_CONTENT)
+    if email == user.email {
+        return Err(AppError::validation("that is already your email"));
+    }
+    limit_mail(&state, &user.id)?;
+    in_background("email change", async move {
+        mailer
+            .send(mailer.change_requested(&user.email, &email))
+            .await?;
+        if too_many(&state, &format!("to:{email}")) {
+            return Ok(());
+        }
+        let mail = if account_with(&state.pool, &email).await?.is_some() {
+            mailer.already_registered(&email)
+        } else {
+            let token =
+                auth::new_email_token(&state.pool, &user.id, EmailLink::Change, &email).await?;
+            mailer.confirm_change(&email, &token)
+        };
+        mailer.send(mail).await
+    });
+    Ok(StatusCode::ACCEPTED)
 }
 
-/// Corrects a mistyped address, only until one is confirmed.
-async fn change_unconfirmed_email(
+/// Only for the account that asked, and signed in: otherwise opening a link in a message
+/// you did not ask for would give a stranger's account your address.
+async fn confirm_email_change(
     State(state): State<AppState>,
-    session: SessionUser,
-    Json(body): Json<EmailAddress>,
+    user: AuthUser,
+    Json(body): Json<EmailToken>,
 ) -> AppResult<Json<User>> {
-    if session.verified {
-        return Err(AppError::Conflict("this email is already confirmed".into()));
-    }
-    let email = normalize_email(&body.email)?;
-    mailer(&state)?;
-    limit_mail(&state, &session.id)?;
-    let changed = sqlx::query(
-        "UPDATE users SET email = ? WHERE id = ? AND email_verified_at IS NULL \
-         AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email = ? AND other.id <> users.id)",
+    let mut tx = state.pool.begin().await?;
+    let email: String = sqlx::query_scalar(
+        "DELETE FROM email_tokens \
+         WHERE token_hash = ? AND purpose = ? AND user_id = ? AND expires_at > ? \
+         RETURNING email",
     )
-    .bind(&email)
-    .bind(&session.id)
-    .bind(&email)
-    .execute(&state.pool)
-    .await?;
-    if changed.rows_affected() == 0 {
-        return Err(AppError::Conflict(
-            "an account with this email already exists".into(),
-        ));
+    .bind(auth::hash_token(body.token.trim()))
+    .bind(EmailLink::Change.purpose())
+    .bind(&user.id)
+    .bind(Utc::now().to_rfc3339())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound("confirmation link"))?;
+    // Someone may have signed up with it since; the column is unique.
+    sqlx::query("UPDATE users SET email = ? WHERE id = ?")
+        .bind(&email)
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| match AppError::from(error) {
+            AppError::Conflict(_) => {
+                AppError::Conflict("this email now has its own account".into())
+            }
+            other => other,
+        })?;
+    // Links sent to the old address must not work any more.
+    sqlx::query("DELETE FROM email_tokens WHERE user_id = ?")
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    if let Some(mailer) = state.mail.clone() {
+        let mail = mailer.email_changed(&user.email, &email);
+        send_later(mailer, mail);
     }
-    send_confirmation(&state, &session.id).await?;
-    Ok(Json(load_user(&state, &session.id).await?))
+    Ok(Json(load_user(&state, &user.id).await?))
 }
 
 /// Answers the same, as fast, whether or not the account exists.
@@ -377,29 +489,20 @@ async fn forgot_password(
     let mailer = mailer(&state)?;
     let email = normalize_email(&body.email)?;
     limit_mail(&state, &format!("client:{}", client.0))?;
-    tokio::spawn(async move {
-        if let Err(error) = send_reset(&state, &mailer, &email).await {
-            tracing::error!(%error, "password reset email not sent");
-        }
+    in_background("password reset", async move {
+        send_reset(&state, &mailer, &email).await
     });
     Ok(StatusCode::ACCEPTED)
 }
 
 async fn send_reset(state: &AppState, mailer: &Mailer, email: &str) -> anyhow::Result<()> {
-    let account: Option<(String, String)> =
-        sqlx::query_as("SELECT id, email FROM users WHERE email = ?")
-            .bind(email)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some((id, email)) = account else {
+    let Some((id, email)) = account_with(&state.pool, email).await? else {
         return Ok(());
     };
-    // Quietly: an error here would tell a stranger that the account exists.
-    if state.mail_limit.check(&id).is_err() {
-        tracing::warn!("password reset email held back: too many for one account");
+    if too_many(state, &id) {
         return Ok(());
     }
-    let token = auth::new_email_token(&state.pool, &id, EmailLink::Reset).await?;
+    let token = auth::new_email_token(&state.pool, &id, EmailLink::Reset, &email).await?;
     mailer.send(mailer.reset_password(&email, &token)).await
 }
 
@@ -436,8 +539,6 @@ async fn reset_password(
     .await?
     .ok_or_else(gone)?;
     auth::replace_password(&mut tx, &user_id, &password_hash).await?;
-    // Only someone reading that mailbox could get here.
-    auth::mark_verified(&mut tx, &user_id).await?;
     tx.commit().await?;
 
     if let Some(mailer) = state.mail.clone() {
@@ -471,10 +572,10 @@ pub(crate) fn check_currency(symbol: &str) -> AppResult<&'static str> {
         })
 }
 
-async fn me(State(state): State<AppState>, session: SessionUser) -> AppResult<Json<SignedIn>> {
+async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<SignedIn>> {
     Ok(Json(SignedIn {
-        user: load_user(&state, &session.id).await?,
-        csrf_token: session.csrf_token,
+        user: load_user(&state, &user.id).await?,
+        csrf_token: user.csrf_token,
     }))
 }
 

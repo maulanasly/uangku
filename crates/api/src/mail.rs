@@ -1,4 +1,4 @@
-//! Account email: confirming an address, and resetting a password (ADR-0011).
+//! Account email: signing up, resetting a password, and changing an address (ADR-0011).
 //!
 //! Links start with the configured public address, never the request's `Host` header,
 //! which a stranger can set. Their token sits after the `#`, so it reaches no server log.
@@ -108,15 +108,72 @@ impl Mailer {
         Ok(())
     }
 
-    pub fn confirm_address(&self, to: &str, token: &str) -> Mail {
+    pub fn finish_sign_up(&self, to: &str, token: &str) -> Mail {
         Mail {
             to: to.into(),
-            subject: "Confirm your email for Uangku".into(),
+            subject: "Finish signing up for Uangku".into(),
             body: format!(
-                "Someone signed up for Uangku with this email address.\n\n\
+                "Someone started signing up for Uangku with this email address.\n\n\
+                 If it was you, open this link to choose a password. It works for 24 hours:\n\n\
+                 {}/welcome#{token}\n\n\
+                 If it was not you, ignore this message. No account is made.\n",
+                self.public_url
+            ),
+        }
+    }
+
+    /// For the owner of an address that someone, perhaps they, tried to use again.
+    pub fn already_registered(&self, to: &str) -> Mail {
+        Mail {
+            to: to.into(),
+            subject: "You already have a Uangku account".into(),
+            body: format!(
+                "Someone tried to use this email address for a Uangku account, but it already \
+                 has one.\n\n\
+                 If it was you, sign in, or choose a new password if you forgot yours:\n\n\
+                 {0}/login\n{0}/forgot\n\n\
+                 If it was not you, ignore this message. Nothing has changed.\n",
+                self.public_url
+            ),
+        }
+    }
+
+    pub fn confirm_change(&self, to: &str, token: &str) -> Mail {
+        Mail {
+            to: to.into(),
+            subject: "Confirm your new email for Uangku".into(),
+            body: format!(
+                "Someone asked to use this email address for their Uangku account.\n\n\
                  If it was you, open this link to confirm it. It works for 24 hours:\n\n\
-                 {}/verify#{token}\n\n\
+                 {}/email#{token}\n\n\
                  If it was not you, ignore this message.\n",
+                self.public_url
+            ),
+        }
+    }
+
+    /// To the current address, while its owner can still stop it: resetting the password
+    /// cancels the change.
+    pub fn change_requested(&self, to: &str, new: &str) -> Mail {
+        Mail {
+            to: to.into(),
+            subject: "Your Uangku email is about to change".into(),
+            body: format!(
+                "Someone with your password asked to change your Uangku email to {new}.\n\n\
+                 If it was not you, choose a new password now, which cancels the change:\n\n\
+                 {}/forgot\n",
+                self.public_url
+            ),
+        }
+    }
+
+    pub fn email_changed(&self, to: &str, new: &str) -> Mail {
+        Mail {
+            to: to.into(),
+            subject: "Your Uangku email was changed".into(),
+            body: format!(
+                "You now sign in to Uangku at {} with {new}. This address no longer works.\n\n\
+                 If it was not you, tell the person who runs this Uangku.\n",
                 self.public_url
             ),
         }

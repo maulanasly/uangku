@@ -1,8 +1,8 @@
 /**
- * Where someone was going when asked to confirm their email. The link in the message
+ * Where someone was going when they started signing up. The link in the message
  * opens a new tab, so this is kept for the whole browser and used once.
  */
-const KEY = 'uangku.after-verify';
+const KEY = 'uangku.after-signup';
 
 export function keepDestination(path: string) {
 	try {

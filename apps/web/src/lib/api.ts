@@ -136,10 +136,15 @@ export function createApi(
 		login: (email: string, password: string) =>
 			signedIn(request('POST', '/api/auth/login', { email, password })),
 		logout: () => request<void>('POST', '/api/auth/logout'),
-		verifyEmail: (token: string) => request<User>('POST', '/api/auth/verify', { token }),
-		resendConfirmation: () => request<void>('POST', '/api/auth/verify/resend'),
-		/** Corrects the address of an account that has not confirmed one yet. */
-		changeEmail: (email: string) => request<User>('POST', '/api/auth/verify/email', { email }),
+		/** Sends a link to finish signing up with; only on servers that send email. */
+		signUp: (email: string, invite?: string) =>
+			request<void>('POST', '/api/auth/signup', { email, invite }),
+		finishSignUp: (token: string, password: string, currency: string) =>
+			signedIn(request('POST', '/api/auth/signup/finish', { token, password, currency })),
+		/** Sends a link to the new address; `password` is the current one. */
+		changeEmail: (email: string, password: string) =>
+			request<void>('POST', '/api/auth/email', { email, password }),
+		confirmEmail: (token: string) => request<User>('POST', '/api/auth/email/confirm', { token }),
 		forgotPassword: (email: string) =>
 			request<void>('POST', '/api/auth/password/forgot', { email }),
 		/** Replaces the password and signs in. */

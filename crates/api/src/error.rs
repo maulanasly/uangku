@@ -9,8 +9,6 @@ use serde_json::json;
 pub enum AppError {
     Unauthorized(String),
     Forbidden(&'static str),
-    /// Signed in, but the email address is not confirmed yet.
-    EmailUnverified,
     /// The request does not prove it came from the app's own page.
     Csrf,
     ServiceUnavailable(String),
@@ -42,7 +40,6 @@ impl std::fmt::Display for AppError {
             | Self::Validation(m)
             | Self::Conflict(m) => f.write_str(m),
             Self::Forbidden(m) => f.write_str(m),
-            Self::EmailUnverified => f.write_str("email not confirmed"),
             Self::Csrf => f.write_str("csrf token missing or wrong"),
             Self::TooManyRequests(_) => f.write_str("too many attempts"),
             Self::NotFound(what) => write!(f, "{what} not found"),
@@ -74,11 +71,6 @@ impl IntoResponse for AppError {
         let (status, code, message) = match self {
             Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message.to_string()),
-            Self::EmailUnverified => (
-                StatusCode::FORBIDDEN,
-                "email_unverified",
-                "confirm your email address first".to_string(),
-            ),
             Self::Csrf => (
                 StatusCode::FORBIDDEN,
                 "csrf",

@@ -12,28 +12,34 @@ another website must not be able to act with a visitor's session (WEB-066 to WEB
 ## Decision
 
 **Email** goes over SMTP (`UANGKU_SMTP_URL`), so any provider works. Unencrypted SMTP to
-another machine is refused. Without it nothing changes: nobody is asked to confirm an
+another machine is refused. Without it, signing up takes one step with no check of the
 address, and `--set-password` resets passwords. A half-finished setup stops the server.
 
-**Confirming an address**
+**Signing up** starts with the address alone. A link sent there, good for 24 hours, leads
+to choosing a password, and only then is the account made.
 
-- Until then an account reaches only its own sign-in state. One check does this: the
-  `AuthUser` extractor refuses with `403 email_unverified`, and `Space` builds on it.
-  Only the endpoints that lead to a confirmed account take `SessionUser`.
-- The link works for 24 hours, and only while signed in to that account. Otherwise a
-  stranger could sign up with someone's address and have them confirm it with one click.
-  This also makes links safe from mail scanners that open them.
-- A mistyped address can be corrected until one is confirmed. Tokens remember the
-  address they went to, so earlier links stop working.
-- Existing accounts, and those made with `--add-user`, count as confirmed. Invited people
-  confirm theirs too: an invite proves who sent it, not who reads the address.
+- So every account belongs to whoever reads its mailbox, and there are no unconfirmed
+  accounts to limit, correct, or clean up. An unfinished sign-up is one row, removed
+  within an hour of expiring.
+- The form answers the same whether or not the address has an account; only the message
+  says which. The earlier design, an account first and confirmation after, could not do
+  this: being signed in, or not, gave it away.
+- An invite is used up when the account is made, so a mistyped address does not waste it.
+
+**Changing the address** needs the current password, and happens when the link sent to
+the new one is opened while signed in to the account that asked. Otherwise a stranger
+could give their own account someone's address by having them click.
+
+- The current address is warned when the change is asked for, while a password reset still
+  cancels it, and told when it is done.
+- A taken address is not revealed here either; its owner gets a message.
 
 **Resetting a password**
 
 - The link works once, for 1 hour. Using it ends every session and cancels other links,
-  confirms the address, and sends a notice.
+  and sends a notice.
 - The answer is the same, as fast, whether or not the account exists. Email is limited to
-  5 per hour per account and per client.
+  5 per hour per address, per account, and per client.
 - Links start with `UANGKU_PUBLIC_URL`, never the `Host` header, which the sender of a
   request chooses. Tokens sit after the `#`, and only their hash is stored.
 
@@ -41,17 +47,15 @@ address, and `--set-password` resets passwords. A half-finished setup stops the 
 
 - Each change made with the session cookie carries `X-CSRF-Token`, a hash of the session's
   secret. Sign-in and `/api/auth/me` return it, and other sites cannot read those answers.
-- `SessionUser` checks it, so every endpoint with a signed-in user is covered. Requests
+- The `AuthUser` extractor checks it, so every endpoint with a signed-in user is covered. Requests
   with an `Authorization` header are exempt: browsers never add one on their own.
 - If another tab signed in again, the web client fetches the new token and retries once,
   but only for the same account.
 
 ## Consequences
 
-- New endpoints get both checks by taking `Space` or `AuthUser`. Taking `SessionUser`
-  opens an endpoint to unconfirmed accounts.
+- New endpoints are covered by taking `Space` or `AuthUser`.
 - Pages left open from before this release must be reloaded once before saving.
-- With open sign-ups, the sign-up form still says when an address has an account. Sign-up
-  attempts are limited per client.
-- Unconfirmed accounts are kept; nothing removes them yet.
-- A confirmed address cannot be changed yet.
+- A server without email cannot hide whether an address has an account at sign-up.
+- `UANGKU_SCAN_CAPTURE_EMAILS` lists addresses, so it must follow an account that changes
+  its own.

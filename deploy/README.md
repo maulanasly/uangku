@@ -87,7 +87,7 @@ client can send a fake header and bypass the login rate limit.
 
 ## 3a. Email
 
-Needed for confirming addresses and resetting passwords. Any SMTP provider works. Many VPS
+Needed for sign-up by email, resetting passwords, and changing addresses. Any SMTP provider works. Many VPS
 hosts block ports 25 and 465, so prefer 587, or 2525 if your provider offers it.
 
 ```bash
@@ -106,7 +106,8 @@ Percent-encode symbols in the user and password (`@` is `%40`), and write each `
 you move this into the unit file itself. Set up SPF and DKIM with the provider for the
 sender's domain, or messages land in spam.
 
-Once email is on, new accounts must confirm their address. Existing ones count as confirmed.
+Once email is on, people sign up by opening a link sent to them. Existing accounts are
+unaffected.
 
 ## 3b. Receipt OCR sidecar (optional but recommended)
 
@@ -218,8 +219,7 @@ step above provides.
 - Backup freshness: alert when the newest file in `/var/lib/uangku/backups` is older
   than 48 hours.
 
-## Known gaps
+## Opening sign-ups
 
 Sign-ups are by invitation (`UANGKU_REGISTRATION=invite` in the unit). To let anyone sign
-up, set up email first, then change it to `open`. Nothing removes accounts that never
-confirm their email, and a confirmed address cannot be changed (ADR-0011).
+up, set up email first, then change it to `open`. See ADR-0011.
