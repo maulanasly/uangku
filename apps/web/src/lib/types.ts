@@ -11,6 +11,17 @@ export interface User {
 	displayName: string;
 }
 
+/** How the API answers a sign-in; the token goes with every change. */
+export interface SignedIn extends User {
+	csrfToken: string;
+}
+
+export interface AuthConfig {
+	openRegistration: boolean;
+	/** Sign-ups start with an email, and a forgotten password can be reset by one. */
+	sendsEmail: boolean;
+}
+
 export type CategoryKind = 'expense' | 'income';
 
 export interface Category {

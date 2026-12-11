@@ -16,13 +16,15 @@
 		{ href: '/transactions', label: 'Transactions', also: [] },
 		{ href: '/analytics', label: 'Analytics', also: ['/prices'] },
 		{ href: '/lists', label: 'Lists', also: [] },
-		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories', '/groups', '/join'] }
+		{ href: '/settings', label: 'Settings', also: ['/budgets', '/categories', '/groups', '/join', '/email'] }
 	];
 	const current = (link: (typeof links)[number]) =>
 		[link.href, ...link.also].some((p) => path === p || path.startsWith(`${p}/`));
 
 	const path = $derived(page.url.pathname);
-	const isPublic = $derived(path === '/login' || path === '/register');
+	/** Pages for someone who is signed out, and only then. */
+	const signsIn = $derived(path === '/login' || path === '/register');
+	const isPublic = $derived(signsIn || ['/welcome', '/forgot', '/reset'].includes(path));
 	let signingOut = $state(false);
 
 	$effect(() => {
@@ -44,7 +46,7 @@
 	});
 
 	$effect(() => {
-		if (isPublic && auth.user !== null)
+		if (signsIn && auth.user !== null)
 			goto(page.url.searchParams.get('next') || '/dashboard', { replace: true });
 	});
 

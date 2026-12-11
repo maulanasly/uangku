@@ -20,6 +20,8 @@ Environment=UANGKU_REGISTRATION=invite
 # database or its backups. See "Receipt scans for training" in deploy/README.md.
 #Environment=UANGKU_SCAN_CAPTURE_DIR=/var/lib/uangku/scans
 #Environment=UANGKU_SCAN_CAPTURE_EMAILS=you@example.com
+# Email settings, which include a password. See "Email" in deploy/README.md.
+EnvironmentFile=-/etc/uangku/env
 ExecStart=/opt/uangku/uangku-api
 Restart=on-failure
 RestartSec=3

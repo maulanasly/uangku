@@ -211,8 +211,9 @@ async fn a_backup_includes_photos_and_can_be_checked() {
     );
 
     let mut bytes = std::fs::read(&snapshot).unwrap();
-    let middle = bytes.len() / 2;
-    bytes[middle..middle + 2000].fill(0xAA);
+    // Whole pages: part of one may be unused space, where damage is harmless.
+    let middle = bytes.len() / 2 / 4096 * 4096;
+    bytes[middle..middle + 2 * 4096].fill(0xAA);
     std::fs::write(&snapshot, bytes).unwrap();
     assert!(
         backup::verify(&snapshot).await.is_err(),

@@ -127,4 +127,60 @@ describe('createApi', () => {
 			.body as FormData;
 		expect(receiptForm.get('purpose')).toBeNull();
 	});
+
+	it('sends the CSRF token with changes, and only with changes', async () => {
+		const fetchFn = mockFetch(200, { id: 'u1', email: 'a@b.c', csrfToken: 'secret' });
+		const api = createApi(fetchFn as unknown as typeof fetch);
+
+		const user = await api.login('a@b.c', 'correct horse battery');
+		expect(user).not.toHaveProperty('csrfToken');
+		await api.listCategories();
+		await api.logout();
+
+		const header = (call: number) =>
+			new Headers((fetchFn.mock.calls[call] as unknown as [string, RequestInit])[1].headers).get(
+				'x-csrf-token'
+			);
+		expect([header(0), header(1), header(2)]).toEqual([null, null, 'secret']);
+	});
+
+	/** A server on which another tab has since signed in as `who`. */
+	function otherTab(who: string) {
+		return vi.fn(async (url: string, init: RequestInit) => {
+			const json = (status: number, body: unknown) =>
+				new Response(JSON.stringify(body), { status });
+			if (url === '/api/auth/login') return json(200, { id: 'me', csrfToken: 'old' });
+			if (url === '/api/auth/me') return json(200, { id: who, csrfToken: 'new' });
+			return new Headers(init.headers).get('x-csrf-token') === 'new'
+				? json(201, { id: 'c1' })
+				: json(403, { error: { code: 'csrf', message: 'stale' } });
+		});
+	}
+
+	it('picks up a new session of the same person and tries once more', async () => {
+		const api = createApi(otherTab('me') as unknown as typeof fetch);
+		await api.login('a@b.c', 'correct horse battery');
+		const made = await api.createCategory({ name: 'Health', icon: 'favorite' });
+		expect(made.id).toBe('c1');
+	});
+
+	it('never writes into the account of someone else', async () => {
+		const server = otherTab('someone-else');
+		const api = createApi(server as unknown as typeof fetch);
+		await api.login('a@b.c', 'correct horse battery');
+		const error = await api.createCategory({ name: 'x', icon: 'y' }).catch((e) => e);
+		expect(error).toMatchObject({ code: 'other_account' });
+		expect(server).toHaveBeenCalledTimes(3);
+	});
+
+	it('gives up after one retry', async () => {
+		const server = vi.fn(async (url: string) =>
+			url === '/api/auth/me'
+				? new Response(JSON.stringify({ id: 'me', csrfToken: 'x' }))
+				: new Response(JSON.stringify({ error: { code: 'csrf' } }), { status: 403 })
+		);
+		const api = createApi(server as unknown as typeof fetch);
+		await expect(api.deleteCategory('a')).rejects.toMatchObject({ code: 'csrf' });
+		expect(server).toHaveBeenCalledTimes(3);
+	});
 });

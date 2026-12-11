@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api } from '#lib/api.js';
+	import { keepDestination } from '#lib/after-signup.js';
+	import { api, ApiError } from '#lib/api.js';
 	import { auth } from '#lib/auth.svelte.js';
 	import { currencyChoices } from '#lib/currency.svelte.js';
+	import type { AuthConfig } from '#lib/types.js';
 
 	const MIN_PASSWORD = 10;
 
@@ -18,12 +20,40 @@
 	const invite = $derived(
 		/^\/join#([0-9a-f]+)$/.exec(page.url.searchParams.get('next') ?? '')?.[1]
 	);
-	let open = $state(true);
+	let config = $state<AuthConfig | null>(null);
+	let unreachable = $state(false);
+	let sentTo = $state<string | null>(null);
 
 	$effect(() => {
-		// If this fails the form still works; the server has the last word.
-		api.authConfig().then((c) => (open = c.openRegistration)).catch(() => {});
+		loadConfig();
 	});
+
+	async function loadConfig() {
+		unreachable = false;
+		try {
+			config = await api.authConfig();
+		} catch {
+			unreachable = true;
+		}
+	}
+
+	async function sendLink(event: SubmitEvent) {
+		event.preventDefault();
+		submitting = true;
+		error = null;
+		try {
+			await api.signUp(email, invite);
+			keepDestination(page.url.searchParams.get('next') || '/dashboard');
+			sentTo = email.trim();
+		} catch (e) {
+			error =
+				e instanceof ApiError && e.status === 429
+					? 'Too many links asked for. Wait an hour, then try again.'
+					: `Could not send the link: ${e instanceof Error ? e.message : String(e)}. Try again.`;
+		} finally {
+			submitting = false;
+		}
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -50,13 +80,40 @@
 
 <svelte:head><title>Create account · Uangku</title></svelte:head>
 
-<div class="card">
+<div class="card account">
 	<h1>Create account</h1>
-	{#if !open && !invite}
+	{#if config === null}
+		{#if unreachable}
+			<p class="error" role="alert">
+				Could not reach Uangku. <button onclick={loadConfig}>Try again</button>
+			</p>
+		{:else}
+			<p class="muted">Loading…</p>
+		{/if}
+	{:else if !config.openRegistration && !invite}
 		<p>
 			Sign-ups are by invitation. Ask someone who uses this Uangku to send you a group invite link,
 			then open it here.
 		</p>
+	{:else if sentTo}
+		<p role="status">
+			We sent a message to <strong>{sentTo}</strong>. Open the link in it to continue. It works for
+			24 hours. Check your spam folder if it does not arrive.
+		</p>
+		<button onclick={() => (sentTo = null)}>Use a different email</button>
+	{:else if config.sendsEmail}
+		<form onsubmit={sendLink}>
+			<label>
+				Email
+				<input type="email" autocomplete="email" bind:value={email} required />
+			</label>
+			{#if error}
+				<p class="error" role="alert">{error}</p>
+			{/if}
+			<button class="primary" type="submit" disabled={submitting}>
+				{submitting ? 'Sending…' : 'Send sign-up link'}
+			</button>
+		</form>
 	{:else}
 		<form onsubmit={submit}>
 			<label>
@@ -101,29 +158,7 @@
 </div>
 
 <style>
-	h1 {
-		margin: 0 0 1rem;
-	}
-
-	form {
-		display: grid;
-		gap: 0.75rem;
-	}
-
-	label,
-	.field {
-		display: grid;
-		gap: 0.25rem;
-		font-size: 0.875rem;
-		color: var(--muted);
-	}
-
-	.hint {
-		font-size: 0.8rem;
-	}
-
-	.switch {
-		margin: 1rem 0 0;
-		font-size: 0.875rem;
+	strong {
+		overflow-wrap: anywhere;
 	}
 </style>

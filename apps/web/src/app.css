@@ -209,3 +209,34 @@ button:disabled {
 		transform: none;
 	}
 }
+
+/* The small signed-out pages: sign in, sign up, and everything about passwords. */
+.account h1 {
+	margin: 0 0 1rem;
+}
+
+.account form {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.account label,
+.account .field {
+	display: grid;
+	gap: 0.25rem;
+	font-size: 0.875rem;
+	color: var(--muted);
+}
+
+.account label input {
+	color: var(--text);
+}
+
+.account .hint {
+	font-size: 0.8rem;
+}
+
+.account .switch {
+	margin: 1rem 0 0;
+	font-size: 0.875rem;
+}

@@ -469,10 +469,12 @@ mod tests {
         let me = AuthUser {
             id: "1".into(),
             email: "me@example.com".into(),
+            csrf_token: String::new(),
         };
         let other = AuthUser {
             id: "2".into(),
             email: "other@example.com".into(),
+            csrf_token: String::new(),
         };
         assert!(capture.enabled_for(&me));
         assert!(!capture.enabled_for(&other));

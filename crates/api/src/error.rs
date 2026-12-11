@@ -9,6 +9,8 @@ use serde_json::json;
 pub enum AppError {
     Unauthorized(String),
     Forbidden(&'static str),
+    /// The request does not prove it came from the app's own page.
+    Csrf,
     ServiceUnavailable(String),
     BadGateway(String),
     UnsupportedMediaType(String),
@@ -38,6 +40,7 @@ impl std::fmt::Display for AppError {
             | Self::Validation(m)
             | Self::Conflict(m) => f.write_str(m),
             Self::Forbidden(m) => f.write_str(m),
+            Self::Csrf => f.write_str("csrf token missing or wrong"),
             Self::TooManyRequests(_) => f.write_str("too many attempts"),
             Self::NotFound(what) => write!(f, "{what} not found"),
             Self::Internal(e) => write!(f, "{e}"),
@@ -68,6 +71,11 @@ impl IntoResponse for AppError {
         let (status, code, message) = match self {
             Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message.to_string()),
+            Self::Csrf => (
+                StatusCode::FORBIDDEN,
+                "csrf",
+                "this page is out of date; reload it and try again".to_string(),
+            ),
             Self::UnsupportedMediaType(message) => (
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",

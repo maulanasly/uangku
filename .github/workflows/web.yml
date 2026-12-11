@@ -111,6 +111,9 @@ jobs:
         env:
           UANGKU_DATABASE_URL: sqlite://${{ runner.temp }}/e2e.sqlite
           UANGKU_SECURE_COOKIES: '0'
+          # Emails land here, so the test can open the links in them.
+          UANGKU_MAIL_DIR: ${{ runner.temp }}/mail
+          UANGKU_PUBLIC_URL: http://127.0.0.1:8080
           # Replay a bundled transcript so the scan flow runs without a sidecar.
           UANGKU_OCR_PROVIDER: fixture
           UANGKU_OCR_FIXTURE_FILE: tests/fixtures/receipts/text/lawson_qris.txt
@@ -126,6 +129,7 @@ jobs:
         env:
           BASE: http://127.0.0.1:8080
           CHROME: /usr/bin/google-chrome
+          MAIL_DIR: ${{ runner.temp }}/mail
         run: npm run e2e
 
       - name: API log

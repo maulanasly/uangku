@@ -4,6 +4,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod item_names;
+pub mod mail;
 pub mod ocr;
 pub mod rate_limit;
 pub mod receipt_enrich;
@@ -31,6 +32,11 @@ pub struct AppState {
     pub secure_cookies: bool,
     /// Anyone may sign up; otherwise only with a group invite.
     pub open_registration: bool,
+    /// Sends account email. Without it, sign-ups cannot check an address, and forgotten
+    /// passwords need `--set-password`.
+    pub mail: Option<std::sync::Arc<crate::mail::Mailer>>,
+    /// Account email: 5 per hour per address, per account, and per client asking.
+    pub mail_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
     pub ocr: std::sync::Arc<crate::ocr::OcrService>,
     /// Receipt parses: 30 per hour per account, on top of the IP-based auth limit.
     pub ocr_limit: std::sync::Arc<crate::rate_limit::RateLimiter>,
@@ -50,6 +56,11 @@ impl AppState {
             trust_proxy: false,
             secure_cookies: true,
             open_registration: true,
+            mail: None,
+            mail_limit: std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
+                5,
+                std::time::Duration::from_secs(60 * 60),
+            )),
             ocr: std::sync::Arc::new(crate::ocr::OcrService::disabled()),
             ocr_limit: std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
                 30,
@@ -68,6 +79,11 @@ impl AppState {
             scan_capture: crate::scans::ScanCapture::from_env().map(std::sync::Arc::new),
             ..Self::new(pool)
         }
+    }
+
+    pub fn with_mail(mut self, mail: crate::mail::Mailer) -> Self {
+        self.mail = Some(std::sync::Arc::new(mail));
+        self
     }
 
     pub fn with_scan_capture(mut self, capture: crate::scans::ScanCapture) -> Self {
@@ -95,6 +111,7 @@ pub fn app(state: AppState, cors_origin: &str) -> Router {
             .allow_headers([
                 header::CONTENT_TYPE,
                 header::HeaderName::from_static(auth::SPACE_HEADER),
+                header::HeaderName::from_static(auth::CSRF_HEADER),
             ])
             // Session cookies are cross-origin in development (Vite on :5173).
             .allow_credentials(true),

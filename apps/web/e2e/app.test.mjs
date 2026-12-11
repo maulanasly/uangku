@@ -1,7 +1,9 @@
 // Browser click-through against a running API that serves the SPA
 // (`cargo run --features embed-web`). Usage:
 //   BASE=http://127.0.0.1:8080 CHROME=/usr/bin/google-chrome npm run e2e
+// Add MAIL_DIR, the server's UANGKU_MAIL_DIR, when it is set: sign-ups then confirm email.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -12,8 +14,9 @@ const receiptPhoto = fileURLToPath(
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8080';
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
-const email = `e2e-${Date.now()}@example.com`;
+let email = `e2e-${Date.now()}@example.com`;
 const password = 'correct horse battery';
+const MAIL_DIR = process.env.MAIL_DIR;
 
 let browser;
 let page;
@@ -40,6 +43,42 @@ async function atUrl(pattern) {
 		(source) => new RegExp(source).test(location.pathname + location.search),
 		pattern.source
 	);
+}
+
+/** The link to `path` in the email sent to `to`, once it is sent. */
+async function emailedLink(to, path) {
+	for (let i = 0; i < 50; i++) {
+		for (const name of readdirSync(MAIL_DIR).filter((n) => n.endsWith('.txt') && n[0] !== '.')) {
+			const mail = readFileSync(`${MAIL_DIR}/${name}`, 'utf8');
+			const link = mail.startsWith(`To: ${to}\n`) && mail.match(/https?:\/\/\S+/)?.[0];
+			if (link && new URL(link).pathname === path) return BASE + path + new URL(link).hash;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	throw new Error(`no email to ${to} with a ${path} link`);
+}
+
+/** Fills in the sign-up form, through the emailed link if the server sends any. */
+async function signUp(who, address, currency) {
+	await who.getByRole('heading', { name: 'Create account' }).waitFor();
+	await who.getByLabel('Email').fill(address);
+	if (MAIL_DIR) {
+		await who.getByRole('button', { name: 'Send sign-up link' }).click();
+		await who.getByText('We sent a message to').waitFor();
+		await who.goto(await emailedLink(address, '/welcome'));
+	}
+	await who.getByLabel('Password', { exact: true }).fill(password);
+	await who.getByLabel('Confirm password').fill(password);
+	// Rupiah is preselected.
+	assert.equal(await who.getByLabel('Currency').inputValue(), 'Rp');
+	if (currency) await who.getByLabel('Currency').selectOption(currency);
+	await who.getByRole('button', { name: 'Create account' }).click();
+}
+
+/** For writing straight to the API: what the app sends along with the cookie. */
+async function csrfHeader() {
+	const me = await (await page.request.get(`${BASE}/api/auth/me`)).json();
+	return { 'x-csrf-token': me.csrfToken };
 }
 
 async function visit(path) {
@@ -76,14 +115,8 @@ describe('uangku web', () => {
 
 	it('registers and lands on the dashboard with an honest empty state', async () => {
 		await page.getByRole('link', { name: 'Create one' }).click();
-		await page.getByRole('heading', { name: 'Create account' }).waitFor();
-		await page.getByLabel('Email').fill(email);
-		await page.getByLabel('Password', { exact: true }).fill(password);
-		await page.getByLabel('Confirm password').fill(password);
-		// Rupiah is preselected; this run starts in dollars and switches later.
-		assert.equal(await page.getByLabel('Currency').inputValue(), 'Rp');
-		await page.getByLabel('Currency').selectOption('$');
-		await page.getByRole('button', { name: 'Create account' }).click();
+		// This run starts in dollars and switches later.
+		await signUp(page, email, '$');
 		// Signing up continues to the page first asked for.
 		await atUrl(/\/budgets$/);
 		await visit('/dashboard');
@@ -360,8 +393,10 @@ describe('uangku web', () => {
 			d.setMonth(d.getMonth() - monthsAgo);
 			return d.toISOString();
 		};
+		const headers = await csrfHeader();
 		const buy = async (monthsAgo, merchant, prices) => {
 			const response = await page.request.post(`${BASE}/api/transactions`, {
+				headers,
 				data: {
 					date: day(monthsAgo),
 					amount: Object.values(prices).reduce((a, b) => a + b, 0),
@@ -420,8 +455,10 @@ describe('uangku web', () => {
 	});
 
 	it('loads more than one page of transactions and totals all of them', async () => {
+		const headers = await csrfHeader();
 		for (let i = 0; i < 101; i++) {
 			const response = await page.request.post(`${BASE}/api/transactions`, {
+				headers,
 				data: { date: '2020-03-15T05:00:00Z', amount: 1000 + i, category: 'cat_food', merchant: 'Bulk' }
 			});
 			assert.equal(response.status(), 201);
@@ -449,11 +486,7 @@ describe('uangku web', () => {
 		await friend.goto(link);
 		await friend.waitForURL(/\/login/);
 		await friend.getByRole('link', { name: 'Create one' }).click();
-		await friend.getByRole('heading', { name: 'Create account' }).waitFor();
-		await friend.getByLabel('Email').fill(`budi-${Date.now()}@example.com`);
-		await friend.getByLabel('Password', { exact: true }).fill(password);
-		await friend.getByLabel('Confirm password').fill(password);
-		await friend.getByRole('button', { name: 'Create account' }).click();
+		await signUp(friend, `budi-${Date.now()}@example.com`);
 		await friend.getByText(/invited you/).waitFor();
 		await friend.getByRole('button', { name: 'Join Bali trip' }).click();
 		await friend.getByRole('heading', { name: 'Dashboard' }).waitFor();
@@ -516,7 +549,7 @@ describe('uangku web', () => {
 
 	it('explains invite-only sign-ups, and lets an invited person through', async () => {
 		const visitor = await (await browser.newContext()).newPage();
-		await visitor.route('**/api/auth/config', (route) => route.fulfill({ json: { openRegistration: false } }));
+		await visitor.route('**/api/auth/config', (route) => route.fulfill({ json: { openRegistration: false, sendsEmail: false } }));
 		await visitor.goto(`${BASE}/register`);
 		await visitor.getByText('Sign-ups are by invitation.').waitFor();
 		assert.equal(await visitor.getByLabel('Email').count(), 0);
@@ -570,6 +603,55 @@ describe('uangku web', () => {
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await atUrl(/\/transactions/);
 		await page.locator('.row', { hasText: 'Yogya Junction' }).waitFor();
+	});
+
+	it('moves to another email address, and says nothing about taken ones', { skip: !MAIL_DIR }, async () => {
+		// Trying to sign up again looks the same as the first time.
+		const visitor = await (await browser.newContext()).newPage();
+		await visitor.goto(`${BASE}/register`);
+		await visitor.getByLabel('Email').fill(email);
+		await visitor.getByRole('button', { name: 'Send sign-up link' }).click();
+		await visitor.getByText('We sent a message to').waitFor();
+		await visitor.context().close();
+		await emailedLink(email, '/login');
+
+		const moved = `moved-${Date.now()}@example.com`;
+		await visit('/settings');
+		await page.getByLabel('New email').fill(moved);
+		await page.getByLabel('Current password').fill(password);
+		await page.getByRole('button', { name: 'Change email' }).click();
+		await page.getByText('We sent a message to').waitFor();
+		await page.goto(await emailedLink(moved, '/email'));
+		await page.getByText('From now on, sign in with').waitFor();
+		await page.getByText(`Signed in as ${moved}`).waitFor();
+		email = moved;
+	});
+
+	it('resets a forgotten password by email', { skip: !MAIL_DIR }, async () => {
+		const visitor = await (await browser.newContext()).newPage();
+		await visitor.setViewportSize({ width: 375, height: 800 });
+		await visitor.goto(`${BASE}/login`);
+		await visitor.getByRole('link', { name: 'Forgot your password?' }).click();
+		await visitor.getByRole('heading', { name: 'Reset password' }).waitFor();
+		await visitor.getByLabel('Email').fill(email);
+		await visitor.getByRole('button', { name: 'Send reset link' }).click();
+		await visitor.getByText('is on its way').waitFor();
+
+		const link = await emailedLink(email, '/reset');
+		await visitor.goto(link);
+		await visitor.getByLabel('New password').fill('another long password');
+		await visitor.getByLabel('Confirm password').fill('another long password');
+		await visitor.getByRole('button', { name: 'Save password' }).click();
+		await visitor.getByRole('heading', { name: 'Dashboard' }).waitFor();
+		// The other browser is signed out, and the link is spent.
+		await page.goto(`${BASE}/dashboard`);
+		await atUrl(/\/login/);
+		await visitor.goto(link);
+		await visitor.getByLabel('New password').fill('a third long password');
+		await visitor.getByLabel('Confirm password').fill('a third long password');
+		await visitor.getByRole('button', { name: 'Save password' }).click();
+		await visitor.getByRole('link', { name: 'Get a new link' }).waitFor();
+		await visitor.context().close();
 	});
 
 	it('logged no console errors along the way', () => {
