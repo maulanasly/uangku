@@ -284,6 +284,7 @@ impl OcrService {
             }),
             Mode::Auto => {
                 let mut local_ocr = None;
+                let mut local_error = None;
                 if self.local.is_some() {
                     match self.local_only(bytes, mime).await {
                         Ok((receipt, raw))
@@ -299,7 +300,10 @@ impl OcrService {
                             tracing::info!("local OCR found no total; trying the LLM");
                             local_ocr = Some(raw);
                         }
-                        Err(error) => tracing::warn!(?error, "local OCR failed; trying the LLM"),
+                        Err(error) => {
+                            tracing::warn!(?error, "local OCR failed; trying the LLM");
+                            local_error = Some(error);
+                        }
                     }
                 }
                 if self.llm.is_some() {
@@ -309,10 +313,11 @@ impl OcrService {
                         local_ocr,
                     });
                 }
-                Err(AppError::ServiceUnavailable(
+                // Busy or restarting is worth trying again; not being set up is not.
+                Err(local_error.unwrap_or_else(|| AppError::ServiceUnavailable(
                     "no OCR provider is configured; set UANGKU_LLM_BASE_URL or run the local sidecar"
                         .into(),
-                ))
+                )))
             }
         }
     }
@@ -368,14 +373,39 @@ fn llm_from_env() -> Option<LlmOcr> {
 
 /// Parses a local engine response, preferring rows rebuilt from line boxes over the
 /// engine's own line order. Falls back to `text` when the response has no boxes.
+///
+/// Curled paper can put every price half a line from its item, and the boxes alone do
+/// not say which neighbour it belongs to. The receipt does: its items add up to its
+/// total. So when they do not, other tilts are tried, and kept only if they do.
 pub fn receipt_from_local(text: &str, raw: &Value) -> ReceiptData {
-    let rows = raw
-        .get("lines")
-        .and_then(Value::as_array)
-        .and_then(|lines| text_from_boxes(lines))
-        .unwrap_or_else(|| text.to_string());
+    let lines = raw.get("lines").and_then(Value::as_array);
+    let read = |tilt: f64| lines.and_then(|lines| rows_at_tilt(lines, tilt));
+    let Some(rows) = read(0.0) else {
+        return rows_to_receipt(text);
+    };
+    let first = rows_to_receipt(&rows);
+    if first.reconciliation_warning.is_none() {
+        return first;
+    }
+    OTHER_TILTS
+        .into_iter()
+        .filter_map(read)
+        .filter(|other| *other != rows)
+        .map(|other| rows_to_receipt(&other))
+        .find(|other| {
+            other.reconciliation_warning.is_none()
+                && !other.items.is_empty()
+                && other.amount == first.amount
+        })
+        .unwrap_or(first)
+}
+
+/// Slopes added to a photo's own, nearest first.
+const OTHER_TILTS: [f64; 6] = [0.02, -0.02, 0.04, -0.04, 0.06, -0.06];
+
+fn rows_to_receipt(rows: &str) -> ReceiptData {
     // The engine reads the same print as either; the parser knows the plain ones.
-    let rows = rows.replace('×', "X").replace('：', ":");
+    let rows = rows.replace('×', "X").replace('：', ":").replace('，', ",");
     let mut data = text_to_receipt(&rows);
     data.raw_text = Some(rows);
     data
@@ -384,6 +414,7 @@ pub fn receipt_from_local(text: &str, raw: &Value) -> ReceiptData {
 struct Fragment<'a> {
     text: &'a str,
     left: f64,
+    right: f64,
     center_x: f64,
     center_y: f64,
     height: f64,
@@ -410,6 +441,7 @@ fn fragment(line: &Value) -> Option<Fragment<'_>> {
     Some(Fragment {
         text,
         left: top_left.0.min(bottom_left.0),
+        right: top_right.0.max(bottom_right.0),
         center_x: points.iter().map(|p| p.0).sum::<f64>() / 4.0,
         center_y: points.iter().map(|p| p.1).sum::<f64>() / 4.0,
         height,
@@ -432,43 +464,92 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
 /// (`POP MIE 75G`, `1`, `4900`, `4,900`), so their line order splits one item into
 /// four lines the parser cannot reassemble. Boxes whose vertical centres agree
 /// (after removing the photo's tilt) are joined left to right with spaces.
+///
+/// Paper curls, so a price can sit as close to the next row as to its own. The surest
+/// pairs are therefore joined first, and no row takes two boxes of the same column: once
+/// the next row has its price, this one can only belong here.
+///
 /// Returns `None` when any line lacks a usable box, so callers keep the engine text.
 pub fn text_from_boxes(lines: &[Value]) -> Option<String> {
-    let fragments: Vec<Fragment> = lines.iter().map(fragment).collect::<Option<_>>()?;
+    rows_at_tilt(lines, 0.0)
+}
+
+/// [`text_from_boxes`], with `tilt` added to the slope the boxes show.
+fn rows_at_tilt(lines: &[Value], tilt: f64) -> Option<String> {
+    let mut fragments: Vec<Fragment> = lines.iter().map(fragment).collect::<Option<_>>()?;
     if fragments.is_empty() {
         return None;
     }
-    let slope = median(fragments.iter().filter_map(|f| f.slope).collect()).unwrap_or(0.0);
+    let slope = median(fragments.iter().filter_map(|f| f.slope).collect()).unwrap_or(0.0) + tilt;
     let line_height = median(fragments.iter().map(|f| f.height).collect())?;
-    // Two boxes share a row when their levelled centres are closer than half a line.
-    let tolerance = line_height * 0.5;
+    let tolerance = line_height * ROW_TOLERANCE;
+    let level = |f: &Fragment| f.center_y - slope * f.center_x;
+    fragments.sort_by(|a, b| level(a).total_cmp(&level(b)));
 
-    let mut order: Vec<(f64, &Fragment)> = fragments
-        .iter()
-        .map(|f| (f.center_y - slope * f.center_x, f))
-        .collect();
-    order.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let mut rows: Vec<(f64, Vec<&Fragment>)> = Vec::new();
-    for (level, fragment) in order {
-        match rows.last_mut() {
-            Some((mean, members)) if (level - *mean).abs() <= tolerance => {
-                *mean = (*mean * members.len() as f64 + level) / (members.len() as f64 + 1.0);
-                members.push(fragment);
+    let mut pairs = Vec::new();
+    for (i, a) in fragments.iter().enumerate() {
+        for (j, b) in fragments.iter().enumerate().skip(i + 1) {
+            let apart = level(b) - level(a);
+            if apart > tolerance {
+                break;
             }
-            _ => rows.push((level, vec![fragment])),
+            pairs.push((apart, i, j));
         }
     }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+    // Each fragment starts as its own row; `row_of` follows it through the joins.
+    let mut rows: Vec<Vec<usize>> = (0..fragments.len()).map(|i| vec![i]).collect();
+    let mut row_of: Vec<usize> = (0..fragments.len()).collect();
+    for (_, i, j) in pairs {
+        let (into, from) = (row_of[i], row_of[j]);
+        let clash = into == from
+            || rows[into].iter().any(|&a| {
+                rows[from]
+                    .iter()
+                    .any(|&b| same_column(&fragments[a], &fragments[b]))
+            });
+        if clash {
+            continue;
+        }
+        let moved = std::mem::take(&mut rows[from]);
+        for &member in &moved {
+            row_of[member] = into;
+        }
+        rows[into].extend(moved);
+    }
+
+    let mut rows: Vec<(f64, Vec<usize>)> = rows
+        .into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let sum: f64 = row.iter().map(|&i| level(&fragments[i])).sum();
+            (sum / row.len() as f64, row)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     Some(
         rows.into_iter()
-            .map(|(_, mut members)| {
-                members.sort_by(|a, b| a.left.total_cmp(&b.left));
-                members.iter().map(|f| f.text).collect::<Vec<_>>().join(" ")
+            .map(|(_, mut row)| {
+                row.sort_by(|&a, &b| fragments[a].left.total_cmp(&fragments[b].left));
+                row.iter()
+                    .map(|&i| fragments[i].text)
+                    .collect::<Vec<_>>()
+                    .join(" ")
             })
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+/// How far apart, in line heights, two boxes of one row may be.
+const ROW_TOLERANCE: f64 = 0.5;
+
+/// Printed above one another rather than side by side. A small overlap is the
+/// detector's margin around the text.
+fn same_column(a: &Fragment, b: &Fragment) -> bool {
+    let overlap = a.right.min(b.right) - a.left.max(b.left);
+    overlap > 0.5 * (a.right - a.left).min(b.right - b.left)
 }
 
 /// The ported parser, then the web-only clean-up (ADR-0008).

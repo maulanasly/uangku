@@ -111,8 +111,8 @@ unaffected.
 
 ## 3b. Receipt OCR sidecar (optional but recommended)
 
-The API calls a local OCR service for receipt photos. It needs Python and about 300 to
-500 MB of memory; the API keeps working without it when an LLM is configured.
+The API calls a local OCR service for receipt photos. It needs Python and up to
+600 MB of memory while reading a photo; the API keeps working without it when an LLM is configured.
 
 ```bash
 python3 -m venv /opt/uangku/venv-ocr

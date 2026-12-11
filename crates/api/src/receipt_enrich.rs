@@ -11,6 +11,12 @@
 //!    lines such as `TERM# DX 771710` or a street number that look like an item and
 //!    a price. Lines named like identifiers, and "items" costing more than the whole
 //!    receipt, are dropped, and the reconciliation warning is recomputed.
+//! 3. **Quantities printed above their item.** Yogya prints `2.0 X 5500`, then the item
+//!    and its total. The quantity is used when it multiplies out to that total.
+
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
 
 use crate::receipt_parser::{ReceiptData, reconciliation_warning};
 
@@ -61,6 +67,48 @@ const IDENTIFIER_PREFIXES: &[&str] = &[
 pub fn enrich(data: &mut ReceiptData, text: &str) {
     name_chain(data, text);
     drop_non_items(data);
+    quantities_above(data, text);
+}
+
+/// `2.0 X 5500` alone on a line.
+static QUANTITY_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+(?:[.,]\d+)?)\s*[xX]\s*([\d.,]+)$").expect("valid regex"));
+
+fn quantities_above(data: &mut ReceiptData, text: &str) {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    for (i, line) in lines.iter().enumerate() {
+        let Ok(Some(found)) = QUANTITY_LINE.captures(line) else {
+            continue;
+        };
+        let quantity: Option<f64> = found
+            .get(1)
+            .map_or("", |m| m.as_str())
+            .replace(',', ".")
+            .parse()
+            .ok();
+        let price: Option<f64> = found
+            .get(2)
+            .map_or("", |m| m.as_str())
+            .replace(['.', ','], "")
+            .parse()
+            .ok();
+        let (Some(quantity), Some(price)) = (quantity, price) else {
+            continue;
+        };
+        // The item is next, or after its code.
+        let below = &lines[i + 1..lines.len().min(i + 3)];
+        let item = data.items.iter_mut().find(|item| {
+            item.quantity == 1.0
+                && item.unit_price.is_none()
+                && quantity > 1.0
+                && (quantity * price - item.total).abs() < 1.0
+                && below.iter().any(|line| line.starts_with(&item.name))
+        });
+        if let Some(item) = item {
+            item.quantity = quantity;
+            item.unit_price = Some(price);
+        }
+    }
 }
 
 fn normalized(text: &str) -> String {
@@ -171,6 +219,28 @@ mod tests {
             discount_amount: None,
             status: None,
         }
+    }
+
+    #[test]
+    fn a_quantity_above_its_item_counts_when_it_multiplies_out() {
+        let text = "2.0 X 12000\nITEM # 03022559\nCHOCO MUFFIN 24.000\n\
+                    3 X 1.000\nTEH 5.000\nROTI 8.000\n2.0 X 4000\nSUBTOTAL 37.000";
+        let mut data = ReceiptData {
+            items: vec![
+                item("CHOCO MUFFIN", 24_000.0),
+                item("TEH", 5_000.0),
+                item("ROTI", 8_000.0),
+            ],
+            ..ReceiptData::default()
+        };
+        quantities_above(&mut data, text);
+        let read: Vec<_> = data
+            .items
+            .iter()
+            .map(|i| (i.quantity, i.unit_price))
+            .collect();
+        // 3 x 1.000 is not 5.000, and the last one is below ROTI, not above it.
+        assert_eq!(read, [(2.0, Some(12_000.0)), (1.0, None), (1.0, None)]);
     }
 
     #[test]

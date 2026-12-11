@@ -18,8 +18,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/tmp
-# Full-size phone photos one after another peaked at 934 MB. Measured 2026-12-11.
-MemoryMax=1200M
+# Full-size phone photos one after another peak near 600 MB. Measured 2026-12-12.
+MemoryMax=900M
 Environment=MALLOC_ARENA_MAX=2
 
 [Install]
