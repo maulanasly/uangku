@@ -1,3 +1,3 @@
-# Pinned loosely: the sidecar is deployed independently of the API.
-rapidocr>=3.9,<4
+# Pinned exactly: server.py uses its internals. Try a newer one with "Tuning" in README.md.
+rapidocr==3.10.1
 onnxruntime>=1.20,<2

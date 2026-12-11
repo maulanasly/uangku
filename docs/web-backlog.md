@@ -87,7 +87,7 @@ fixtures (WEB-033). "Done" below means points 1 to 5.
 | WEB-060 | P0 | VPS deployment | Binary, systemd unit, TLS proxy, environment config | Partial (files in `deploy/`; never deployed) |
 | WEB-061 | P0 | SQLite backups | Scheduled snapshots, retention, restore drill, off-host copy | Partial (snapshots, photos, `--verify-backup`, and `make pull-backups` exist; never run against a server) |
 | WEB-062 | P0 | Secret handling | No provider secret in browser assets or logs | Open (no providers wired yet) |
-| WEB-063 | P0 | Resource test | Stable within 2 GB RAM and 2 CPU cores under a stated load | Partial (release build limited to one CPU core, 180,000 transactions: 200 active people use 29% of it, p99 under 150 ms, no errors; API peaks at 77 MB, OCR at 934 MB; not yet on the real server) |
+| WEB-063 | P0 | Resource test | Stable within 2 GB RAM and 2 CPU cores under a stated load | Partial (release build limited to one CPU core, 180,000 transactions: 200 active people use 29% of it, p99 under 150 ms, no errors; API peaks at 77 MB, OCR at 600 MB; not yet on the real server) |
 | WEB-064 | P1 | Rate limiting | Auth endpoints limited per client; OCR endpoint limited | Done (auth per IP, OCR 30/hour per account) |
 | WEB-065 | P1 | Monitoring | Logs, health, disk usage, and backup age are observable | Partial (health endpoints and logs; no alerting) |
 | WEB-066 | P0 | Email verification | An account is made only once its email is proven | Done (ADR-0011; needs `UANGKU_SMTP_URL`) |

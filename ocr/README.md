@@ -37,8 +37,9 @@ sidecar has no authentication.
 (pixels, clockwise from top-left) and recognition confidence; the API stores them with
 captured scans as training data (ADR-0007).
 
-Limits: 8 MB per image, one inference at a time (a 2-core box has no headroom for
-parallel bursts). No language parameter: PP-OCR's Latin model covers Indonesian.
+Limits: 8 MB and 60 megapixels per image (`422` beyond, `413` for bytes), one photo at a
+time with 7 waiting (`503` beyond; a 2-core box has no headroom for parallel bursts). The
+models are unloaded after 5 minutes without a photo. No language parameter: PP-OCR's Latin model covers Indonesian.
 
 ## How the API uses it
 
@@ -49,9 +50,29 @@ See `docs/adr/0006-local-ocr-with-llm-fallback.md`.
 For the browser click-through, CI runs the API with `UANGKU_OCR_PROVIDER=fixture`, which
 replays `tests/fixtures/receipts/text/lawson_qris.txt` and needs no sidecar.
 
-## Measured here
+## Tuning
 
-On the fixture photos in `crates/api/tests/fixtures/receipts/`: about 0.8 s per
-image on one core, and the Lawson receipt's line items and totals come out in
-readable order. Accuracy on crumpled, angled phone photos is lower than a vision
-model; that is what the LLM fallback is for.
+Finding text is what costs memory, in proportion to the pixels looked at; reading it is
+cheap. So text is found on a 1.6-megapixel copy and read from a 2,000 px one. Measured on
+two cores with 12-megapixel photos, 2026-12-12:
+
+| | Before | Now |
+| --- | --- | --- |
+| Peak memory | 900 MB | 600 MB |
+| Memory when idle | 370 MB | 120 MB |
+| CPU per photo | 2.4 s | 2.0 s |
+
+Accuracy was judged by the final parsed receipt, not by the text, on 8 receipts each also
+tilted, darkened, blurred, curled, shrunk, and photographed from further away (72 photos):
+
+| Text found on | Every item right |
+| --- | --- |
+| Full size, old row matching | 66 |
+| Full size | 72 |
+| 1.6 MP (chosen) | 72 |
+| 1.2 MP | 69 |
+| 1.0 MP | 70 |
+| 0.8 MP | 64 |
+
+Repeat that comparison before changing a size, a model, or the pinned `rapidocr` version.
+The `tiny` models use less CPU but misread names and lost items.

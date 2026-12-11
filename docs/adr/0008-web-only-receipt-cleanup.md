@@ -51,3 +51,8 @@ BCA slip no longer invents an item and the Dutch receipt keeps only the dish.
   the exception from `AGENTS.md` and mark WEB-055 done. The parser itself needs no change.
 - New chains go in the `CHAINS` table with a test. Prefer clues that are printed as text
   (company names, hotlines) over brand names that only appear in logos.
+
+## Addendum (2026-12-12)
+
+`receipt_enrich.rs` also takes a quantity printed above its item (`2.0 X 5500`) when it
+multiplies out to the item's total. Like the rest, its Dart port is deferred (WEB-055).

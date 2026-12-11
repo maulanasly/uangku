@@ -122,3 +122,55 @@ fn a_multiplication_sign_reads_like_the_letter() {
     assert_eq!(symbol.items[0].quantity, letter.items[0].quantity);
     assert_eq!(symbol.items[0].quantity, 2.0);
 }
+
+#[test]
+fn a_row_takes_one_price_per_column() {
+    // Each price sits 14 px lower than its item, and the next row is only 26 px down.
+    let lines = vec![
+        line("COKLAT DONAT", 0.0, 300.0, 100.0, 0.0),
+        line("12.000", 520.0, 600.0, 114.0, 0.0),
+        line("ROTI TAWAR", 0.0, 260.0, 126.0, 0.0),
+        line("X", 400.0, 420.0, 134.0, 0.0),
+        line("2.400-", 520.0, 605.0, 141.0, 0.0),
+    ];
+    assert_eq!(
+        text_from_boxes(&lines).unwrap(),
+        "COKLAT DONAT 12.000\nROTI TAWAR X 2.400-"
+    );
+}
+
+#[test]
+fn rows_that_do_not_add_up_are_read_at_another_tilt() {
+    // Curled: every price sits closer to the line below it than to its own.
+    let rows = [
+        ("GULA PASIR", "15.000"),
+        ("TEH SOSRO", "10.000"),
+        ("SUSU KENTAL", "12.000"),
+        ("SUBTOTAL", "37.000"),
+    ];
+    let mut lines = vec![line("TOKO MAKMUR", 100.0, 400.0, 20.0, 0.0)];
+    for (i, (name, price)) in rows.iter().enumerate() {
+        let top = 100.0 + 30.0 * i as f64;
+        lines.push(line(name, 0.0, 250.0, top, 0.0));
+        lines.push(line(price, 520.0, 600.0, top + 18.0, 0.0));
+    }
+    lines.push(line("TOTAL 37.000", 0.0, 400.0, 300.0, 0.0));
+    let raw = json!({ "text": "", "lines": lines });
+    let data = receipt_from_local("", &raw);
+    let items: Vec<_> = data
+        .items
+        .iter()
+        .map(|i| (i.name.as_str(), i.total))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("GULA PASIR", 15_000.0),
+            ("TEH SOSRO", 10_000.0),
+            ("SUSU KENTAL", 12_000.0)
+        ],
+        "{}",
+        data.raw_text.unwrap()
+    );
+    assert!(data.reconciliation_warning.is_none());
+}
