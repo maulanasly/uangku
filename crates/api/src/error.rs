@@ -9,6 +9,8 @@ use serde_json::json;
 pub enum AppError {
     Unauthorized(String),
     Forbidden(&'static str),
+    /// Someone else changed the record after the caller read it.
+    Stale,
     /// The request does not prove it came from the app's own page.
     Csrf,
     ServiceUnavailable(String),
@@ -40,6 +42,7 @@ impl std::fmt::Display for AppError {
             | Self::Validation(m)
             | Self::Conflict(m) => f.write_str(m),
             Self::Forbidden(m) => f.write_str(m),
+            Self::Stale => f.write_str("changed by someone else"),
             Self::Csrf => f.write_str("csrf token missing or wrong"),
             Self::TooManyRequests(_) => f.write_str("too many attempts"),
             Self::NotFound(what) => write!(f, "{what} not found"),
@@ -71,6 +74,11 @@ impl IntoResponse for AppError {
         let (status, code, message) = match self {
             Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
             Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message.to_string()),
+            Self::Stale => (
+                StatusCode::CONFLICT,
+                "stale",
+                "someone else changed this while you were editing it".to_string(),
+            ),
             Self::Csrf => (
                 StatusCode::FORBIDDEN,
                 "csrf",

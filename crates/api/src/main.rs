@@ -108,7 +108,7 @@ async fn main() -> anyhow::Result<()> {
                 let password = read_password()?;
                 let pool = db::connect(&config.database_url, 1).await?;
                 let result = if arg == "--add-user" {
-                    let mut tx = pool.begin().await?;
+                    let mut tx = db::write(&pool).await?;
                     let made = auth::create_user(&mut tx, &email, &password, "Rp").await;
                     if made.is_ok() {
                         tx.commit().await?;

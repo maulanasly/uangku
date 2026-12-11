@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::{AuthUser, NAME_OF_USER, hash_token, new_token, seed_categories},
+    db,
     error::{AppError, AppResult},
     routes::auth::check_currency,
 };
@@ -221,7 +222,7 @@ async fn create(
     let name = clean_name(&body.name)?;
     let currency = check_currency(&body.currency)?;
     let id = Uuid::new_v4().to_string();
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     sqlx::query("INSERT INTO spaces (id, name, currency, created_at) VALUES (?, ?, ?, ?)")
         .bind(&id)
         .bind(&name)
@@ -272,7 +273,7 @@ async fn remove(
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
     owner_only(&state.pool, &user, &id).await?;
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     // Transactions refer to categories without cascading, so they go first.
     sqlx::query("DELETE FROM transactions WHERE space_id = ?")
         .bind(&id)
@@ -296,13 +297,19 @@ async fn hand_over(
     if body.user_id == user.id {
         return Err(AppError::validation("you already own this group"));
     }
-    let mut tx = state.pool.begin().await?;
-    // Old owner first: a group has exactly one.
-    sqlx::query("UPDATE space_members SET role = 'member' WHERE space_id = ? AND user_id = ?")
-        .bind(&id)
-        .bind(&user.id)
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = db::write(&state.pool).await?;
+    // Old owner first: a group has exactly one, also when this is asked for twice at once.
+    let stepped_down = sqlx::query(
+        "UPDATE space_members SET role = 'member' \
+         WHERE space_id = ? AND user_id = ? AND role = 'owner'",
+    )
+    .bind(&id)
+    .bind(&user.id)
+    .execute(&mut *tx)
+    .await?;
+    if stepped_down.rows_affected() == 0 {
+        return Err(AppError::Forbidden("only the group's owner can do that"));
+    }
     let moved =
         sqlx::query("UPDATE space_members SET role = 'owner' WHERE space_id = ? AND user_id = ?")
             .bind(&id)
@@ -331,11 +338,14 @@ async fn remove_member(
     if member != user.id && mine != "owner" {
         return Err(AppError::Forbidden("only the group's owner can do that"));
     }
-    let result = sqlx::query("DELETE FROM space_members WHERE space_id = ? AND user_id = ?")
-        .bind(&id)
-        .bind(&member)
-        .execute(&state.pool)
-        .await?;
+    // Not if they were made the owner a moment ago: a group always has one.
+    let result = sqlx::query(
+        "DELETE FROM space_members WHERE space_id = ? AND user_id = ? AND role <> 'owner'",
+    )
+    .bind(&id)
+    .bind(&member)
+    .execute(&state.pool)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("member"));
     }
@@ -442,7 +452,7 @@ async fn accept(
     if invite.already_member {
         return Ok(Json(detail(&state.pool, &user, &invite.space_id).await?));
     }
-    let mut tx = state.pool.begin().await?;
+    let mut tx = db::write(&state.pool).await?;
     // Claimed in the same statement that checks it, so a link works for one person.
     let claimed = sqlx::query(
         "UPDATE space_invites SET used_at = ?1 \

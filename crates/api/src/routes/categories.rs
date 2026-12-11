@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::Space,
+    db,
     error::{AppError, AppResult},
 };
 
@@ -61,13 +62,17 @@ fn clean(value: &str, field: &str) -> AppResult<String> {
     Ok(value.to_string())
 }
 
-async fn fetch(pool: &sqlx::SqlitePool, space_id: &str, id: &str) -> AppResult<Category> {
+async fn fetch(
+    conn: impl sqlx::SqliteExecutor<'_>,
+    space_id: &str,
+    id: &str,
+) -> AppResult<Category> {
     sqlx::query_as::<_, Category>(
         "SELECT id, name, icon, kind FROM categories WHERE space_id = ? AND id = ?",
     )
     .bind(space_id)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?
     .ok_or(AppError::NotFound("category"))
 }
@@ -121,7 +126,8 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<CategoryPatch>,
 ) -> AppResult<Json<Category>> {
-    let mut current = fetch(&state.pool, &space.id, &id).await?;
+    let mut tx = db::write(&state.pool).await?;
+    let mut current = fetch(&mut *tx, &space.id, &id).await?;
     if let Some(name) = body.name {
         current.name = clean(&name, "name")?;
     }
@@ -132,7 +138,6 @@ async fn update(
         current.kind = check_kind(&kind)?;
     }
 
-    let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE categories SET name = ?, icon = ?, kind = ? WHERE space_id = ? AND id = ?")
         .bind(&current.name)
         .bind(&current.icon)

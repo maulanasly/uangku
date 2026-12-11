@@ -157,7 +157,7 @@ Record endpoints act on the personal space, or on the group named in an `X-Space
 | GET | `/api/transactions/summary?utc_offset=` | `count`, `spent`, `received`, and the same per month, over every transaction matching the list's `search`, `category`, and `type`. `utc_offset` is minutes ahead of UTC |
 | GET | `/api/transactions/similar?date&amount` | Same amount within 12 hours: likely the same purchase, whatever the shop is called |
 | POST | `/api/transactions` | Parent and `items` are written atomically. An item's `discount` comes off its `total`. `type` is optional and follows the category; a conflicting `type` is `422`. Optional `scanId` and `scanVerified` link a captured receipt scan |
-| GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent; delete cascades |
+| GET, PATCH, DELETE | `/api/transactions/{id}` | `PATCH` replaces items only when `items` is sent, and answers `409 stale` when the optional `version` is no longer the current one; delete cascades |
 | GET, POST | `/api/shopping-lists` | List summaries (open first, newest first) with `itemCount`, `checkedCount`, `estimatedTotal`; `POST {name, items?}` |
 | GET, PATCH, DELETE | `/api/shopping-lists/{id}` | Detail with items in order; `PATCH {name?, completed?}`; delete cascades to items |
 | POST | `/api/shopping-lists/{id}/items` | `{items: [{name, quantity?, unitPrice?, total?}]}`, appended after the last position. A priced line's total is quantity × unit price; an unpriced one keeps `total` |
