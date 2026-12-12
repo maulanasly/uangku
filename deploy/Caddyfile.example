@@ -1,0 +1,28 @@
+# Serves the SPA from disk instead of embedding it in the API binary.
+# Use this if assets must be updated independently of the API, or if a CDN/cache
+# layer sits in front. The API must be reachable at 127.0.0.1:8080.
+#
+#   uangku.example.com {
+#       root * /opt/uangku/web
+#       encode zstd gzip
+#
+#       handle /api/* {
+#           reverse_proxy 127.0.0.1:8080
+#       }
+#       handle /health {
+#           reverse_proxy 127.0.0.1:8080
+#       }
+#       handle /ready {
+#           reverse_proxy 127.0.0.1:8080
+#       }
+#
+#       try_files {path} /index.html
+#       file_server
+#   }
+#
+# With the embedded build (`--features embed-web`) no web server is required at
+# all; terminate TLS with Caddy in front of the single process instead:
+#
+#   uangku.example.com {
+#       reverse_proxy 127.0.0.1:8080
+#   }

@@ -1,0 +1,36 @@
+[package]
+name = "uangku-api"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = { version = "0.8.9", features = ["multipart"] }
+base64 = { version = "0.23.1", features = ["std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+fancy-regex = "0.21.0"
+getrandom = "0.3"
+hex = "0.4.3"
+lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "rustls-platform-verifier", "smtp-transport", "tokio1", "tokio1-rustls"] }
+mime_guess = { version = "2.0.5", optional = true }
+reqwest = { version = "0.13.5", features = ["json"] }
+rust-embed = { version = "8.14.0", optional = true, features = ["debug-embed"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.7.1", features = ["cors", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }
+
+[features]
+# Serves the built SPA (apps/web/build) from the API binary, so deployment is a
+# single process with no Node/Caddy. Requires a web build before compiling.
+embed-web = ["dep:rust-embed", "dep:mime_guess"]

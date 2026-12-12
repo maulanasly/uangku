@@ -1,0 +1,137 @@
+name: Web
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'apps/web/**'
+      - 'crates/**'
+      - '.github/workflows/web.yml'
+  pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'crates/**'
+      - '.github/workflows/web.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/api
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+  web:
+    name: Web (SvelteKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run check
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  embedded:
+    # Verifies the single-binary mode: the SPA build is embedded into the API at
+    # compile time, so this job needs the web build and a Rust toolchain.
+    name: Embedded binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/api
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Build web assets
+        working-directory: apps/web
+        run: npm ci && npm run build
+
+      - name: Test API with embedded assets
+        working-directory: crates/api
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --features embed-web -- -D warnings
+          cargo test --features embed-web
+
+      - name: Start the embedded binary
+        working-directory: crates/api
+        env:
+          UANGKU_DATABASE_URL: sqlite://${{ runner.temp }}/e2e.sqlite
+          UANGKU_SECURE_COOKIES: '0'
+          # Emails land here, so the test can open the links in them.
+          UANGKU_MAIL_DIR: ${{ runner.temp }}/mail
+          UANGKU_PUBLIC_URL: http://127.0.0.1:8080
+          # Replay a bundled transcript so the scan flow runs without a sidecar.
+          UANGKU_OCR_PROVIDER: fixture
+          UANGKU_OCR_FIXTURE_FILE: tests/fixtures/receipts/text/lawson_qris.txt
+        run: |
+          cargo build --features embed-web
+          ./target/debug/uangku-api > "${{ runner.temp }}/api.log" 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && exit 0; sleep 1; done
+          cat "${{ runner.temp }}/api.log"
+          exit 1
+
+      - name: Browser click-through
+        working-directory: apps/web
+        env:
+          BASE: http://127.0.0.1:8080
+          CHROME: /usr/bin/google-chrome
+          MAIL_DIR: ${{ runner.temp }}/mail
+        run: npm run e2e
+
+      - name: API log
+        if: failure()
+        run: cat "${{ runner.temp }}/api.log"

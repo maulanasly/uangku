@@ -1,0 +1,26 @@
+[Unit]
+Description=Uangku receipt OCR sidecar (RapidOCR)
+Documentation=https://github.com/maulanasly/uangku/blob/master/ocr/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=uangku
+Group=uangku
+WorkingDirectory=/opt/uangku/ocr
+# Bound to localhost on purpose: no authentication, only the API may call it.
+ExecStart=/opt/uangku/venv-ocr/bin/python server.py --host 127.0.0.1 --port 8090
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/tmp
+# Full-size phone photos one after another peak near 600 MB. Measured 2026-12-12.
+MemoryMax=900M
+Environment=MALLOC_ARENA_MAX=2
+
+[Install]
+WantedBy=multi-user.target
