@@ -1,5 +1,11 @@
 # AGENTS.md
 
+> **Snapshot repository.** This is an older open-source version (AGPL-3.0), updated from a
+> private repository in one direction. Pull requests are not accepted (CONTRIBUTING.md).
+> The web app and API (`apps/web`, `crates/api`, `ocr/`) move forward with each update. The
+> Flutter app (`lib/`, `android/`, `ios/`) is **frozen**: it is no longer developed or kept in
+> step, so rules below that ask to change the Dart and Rust parsers together no longer hold.
+
 Flutter personal money tracker app (`uangku`). Dart SDK >=3.2.0 <4.0.0.
 
 ## Commands
